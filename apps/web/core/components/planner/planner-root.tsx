@@ -8,7 +8,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
-import { ChevronDown, ChevronRight, Crown, Layers, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Crown, Layers, Search, X } from "lucide-react";
 import { TOAST_TYPE, setToast } from "@plane/propel/toast";
 import type { TIssue } from "@plane/types";
 import { Avatar } from "@plane/ui";
@@ -30,21 +30,32 @@ import { IssueService } from "@/services/issue/issue.service";
 import { nextActualEndDate } from "@/store/issue/actual-end-date";
 import { COMPLETION_CANCELLED, completionPrompt, isCompleting } from "@/store/issue/completion-prompt.store";
 // local
-import type { TDragMode, TPlannerGroupKey, TPlannerGroupRow, TPlannerIssue, TPlannerStateInfo } from "./planner-utils";
+import type {
+  TAssigneeMode,
+  TDragMode,
+  TPlannerGroupKey,
+  TPlannerGroupRow,
+  TPlannerIssue,
+  TPlannerStateInfo,
+} from "./planner-utils";
 import {
   NONE_VALUE,
+  applyAssignees,
   bandColor,
   barStatus,
   buildRows,
-  epicRoots,
   clampColumnWidth,
+  epicRoots,
   fromDay,
+  idsBetween,
   isWeekend,
   resolveColumnWidths,
+  runInBatches,
   shiftDates,
   timelineRange,
   toDay,
   todayDay,
+  toggleMany,
   topGroupBands,
   workingDays,
 } from "./planner-utils";
@@ -164,6 +175,12 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   const [search, setSearch] = useState("");
   const [leadFilter, setLeadFilter] = useState<string | null>(null);
   const [drag, setDrag] = useState<TDrag | null>(null);
+  // multi-select
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const lastClicked = useRef<string | null>(null);
+  const [assigneeMode, setAssigneeMode] = useState<TAssigneeMode>("add");
+  const [pickedAssignees, setPickedAssignees] = useState<string[]>([]);
+  const [isBulkSaving, setIsBulkSaving] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -312,6 +329,33 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   // each top-level group (e.g. each lead) gets its own colour down the left edge
   const bands = useMemo(() => topGroupBands(rows), [rows]);
 
+  // ---- multi-select: only work items still shown count ----
+  const selectedIssues = useMemo(
+    () => visibleIssues.filter((issue) => selected.has(issue.id)),
+    [visibleIssues, selected]
+  );
+  const clearSelection = () => {
+    setSelected(new Set());
+    lastClicked.current = null;
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !completionPrompt.pending) setSelected(new Set());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const onRowCheck = (issueId: string, shiftKey: boolean) => {
+    if (shiftKey && lastClicked.current) {
+      const range = idsBetween(rows, lastClicked.current, issueId);
+      setSelected((current) => new Set([...current, ...range]));
+    } else {
+      setSelected((current) => toggleMany(current, [issueId]));
+    }
+    lastClicked.current = issueId;
+  };
+
   const [rangeStart, rangeEnd] = useMemo(() => timelineRange(issues ?? [], today), [issues, today]);
   const totalDays = rangeEnd - rangeStart + 1;
   const timelineWidth = totalDays * pxPerDay;
@@ -369,6 +413,80 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
       const message = (error as { error?: string } | undefined)?.error;
       setToast({ type: TOAST_TYPE.ERROR, title: "Could not update the work item", message: message ?? undefined });
     }
+  };
+
+  // ---- bulk changes on the selected work items ----
+  const bulkUpdate = async (label: string, changesFor: (issue: TPlannerIssue) => Partial<TIssue> | null) => {
+    const plan = selectedIssues
+      .map((issue) => ({ issue, changes: changesFor(issue) }))
+      .filter((item): item is { issue: TPlannerIssue; changes: Partial<TIssue> } => !!item.changes);
+    if (plan.length === 0) return;
+    setIsBulkSaving(true);
+    const byId = new Map(plan.map((item) => [item.issue.id, item.changes]));
+    await mutate(
+      (list) =>
+        list?.map((issue) => (byId.has(issue.id) ? ({ ...issue, ...byId.get(issue.id) } as TPlannerIssue) : issue)),
+      { revalidate: false }
+    );
+    const failed = await runInBatches(plan, 5, (item) =>
+      issueService.patchIssue(workspaceSlug, projectId, item.issue.id, item.changes)
+    );
+    setIsBulkSaving(false);
+    // reload: the server may have filled in or cleared related fields
+    void mutate();
+    const done = plan.length - failed.length;
+    if (failed.length === 0)
+      setToast({ type: TOAST_TYPE.SUCCESS, title: `${label} on ${done} work item${done === 1 ? "" : "s"}` });
+    else
+      setToast({
+        type: TOAST_TYPE.ERROR,
+        title: `${label}: ${failed.length} of ${plan.length} could not be updated`,
+        message: failed.map((item) => `${project?.identifier}-${item.issue.sequence_id}`).join(", "),
+      });
+  };
+
+  const bulkState = async (stateId: string) => {
+    const target = states[stateId];
+    const groupOf = (issue: TPlannerIssue) => (issue.state_id ? states[issue.state_id]?.group : undefined);
+    const completing = selectedIssues.filter(
+      (issue) => issue.state_id !== stateId && isCompleting(groupOf(issue), target?.group)
+    );
+    let endDate: string | null = null;
+    if (completing.length > 0) {
+      // one question for all of them; the date can't be before the latest start
+      const latestStart = completing.reduce<string | null>(
+        (latest, issue) => (issue.start_date && (!latest || issue.start_date > latest) ? issue.start_date : latest),
+        null
+      );
+      const answer = await completionPrompt.ask({
+        issueName: completing.length === 1 ? completing[0].name : `${completing.length} work items`,
+        stateName: target?.name ?? "Done",
+        startDate: latestStart,
+        dueDate: completing.length === 1 ? completing[0].target_date : null,
+        current: null,
+      });
+      if (answer === COMPLETION_CANCELLED) return;
+      endDate = answer;
+    }
+    const completingIds = new Set(completing.map((issue) => issue.id));
+    await bulkUpdate(`State set to ${target?.name ?? "new state"}`, (issue) => {
+      if (issue.state_id === stateId) return null;
+      return completingIds.has(issue.id) ? { state_id: stateId, actual_end_date: endDate } : { state_id: stateId };
+    });
+  };
+
+  const applyPickedAssignees = () => {
+    const picked = pickedAssignees;
+    setPickedAssignees([]);
+    if (picked.length === 0) return;
+    const verb =
+      assigneeMode === "add" ? "Assignees added" : assigneeMode === "remove" ? "Assignees removed" : "Assignees set";
+    void bulkUpdate(verb, (issue) => {
+      const current = issue.assignee_ids ?? [];
+      const next = applyAssignees(current, picked, assigneeMode);
+      const same = next.length === current.length && next.every((id) => current.includes(id));
+      return same ? null : { assignee_ids: next };
+    });
   };
 
   // ---- dragging bars ----
@@ -518,7 +636,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     "h-7 rounded-md border border-subtle bg-layer-1 px-2 text-caption-md-regular text-primary outline-none";
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden">
+    <div className="relative flex h-full w-full flex-col overflow-hidden">
       {/* toolbar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-subtle px-page-x py-2">
         <div className="flex items-center gap-1 text-caption-md-regular text-secondary">
@@ -738,7 +856,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                 const progress = rollup.total ? Math.round((rollup.done / rollup.total) * 100) : 0;
                 const isTop = row.depth === 0;
                 return (
-                  <div key={row.key} className="flex" style={{ height: ROW_HEIGHT }}>
+                  <div key={row.key} className="group/header flex" style={{ height: ROW_HEIGHT }}>
                     <div
                       className={`sticky left-0 z-10 flex items-center gap-2 border-r border-b border-subtle bg-layer-1 pr-2 text-primary ${
                         isTop ? "text-body-xs-semibold" : "text-body-xs-medium"
@@ -750,6 +868,11 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                         backgroundImage: isTop ? tint : undefined,
                       }}
                     >
+                      <GroupCheckbox
+                        ids={row.issueIds}
+                        selected={selected}
+                        onToggle={() => setSelected((current) => toggleMany(current, row.issueIds))}
+                      />
                       <button
                         type="button"
                         aria-label={row.collapsed ? "Expand group" : "Collapse group"}
@@ -805,19 +928,36 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
               const isOpen = status !== "done" && status !== "cancelled";
               const days = workingDays(start, end);
               const actualEnd = toDay(issue.actual_end_date);
+              const isSelected = selected.has(issue.id);
               const finishedLate = actualEnd !== null && end !== null && actualEnd > end;
 
               return (
                 <div key={row.key} className="group flex" style={{ height: ROW_HEIGHT }}>
                   {/* sheet cells */}
                   <div
-                    className="sticky left-0 z-10 flex items-center border-r border-b border-subtle bg-surface-1 group-hover:bg-layer-1"
-                    style={{ width: gridWidth, boxShadow: edge }}
+                    className="sticky left-0 z-10 flex items-center border-r border-b border-subtle bg-surface-1 group-hover:bg-layer-1 focus-within:z-[15] hover:z-[15]"
+                    style={{
+                      width: gridWidth,
+                      boxShadow: edge,
+                      backgroundImage: isSelected
+                        ? "linear-gradient(rgba(62,99,221,.14), rgba(62,99,221,.14))"
+                        : undefined,
+                    }}
                   >
                     <div
                       className="flex min-w-0 items-center gap-1.5 px-2"
                       style={{ width: widths.name, paddingLeft: 8 + row.depth * 16 }}
                     >
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${project?.identifier}-${issue.sequence_id}`}
+                        checked={isSelected}
+                        onChange={() => undefined}
+                        onClick={(event) => onRowCheck(issue.id, event.shiftKey)}
+                        className={`size-3.5 flex-shrink-0 cursor-pointer accent-[#3E63DD] ${
+                          selected.size > 0 ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+                        }`}
+                      />
                       <span className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: style.fill }} />
                       <button
                         type="button"
@@ -1015,9 +1155,153 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
           </div>
         )}
       </div>
+
+      {/* bulk actions for the selected work items */}
+      {selectedIssues.length > 0 && (
+        <div
+          role="toolbar"
+          aria-label="Change the selected work items"
+          className="shadow-lg absolute bottom-4 left-1/2 z-40 flex max-w-[calc(100%-32px)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border border-subtle bg-surface-1 px-3 py-2"
+        >
+          <span className="text-body-xs-medium whitespace-nowrap text-primary">
+            {selectedIssues.length} selected{isBulkSaving ? " · saving…" : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSelected(new Set(visibleIssues.map((issue) => issue.id)))}
+            className="text-caption-sm-medium whitespace-nowrap text-accent-primary hover:underline"
+          >
+            Select all {visibleIssues.length}
+          </button>
+          <span className="h-5 w-px bg-layer-3" />
+          <div className="w-32">
+            <MemberDropdown
+              value={null}
+              onChange={(value) =>
+                void bulkUpdate("Lead set", (issue) => (issue.lead_id === value ? null : { lead_id: value }))
+              }
+              projectId={projectId}
+              multiple={false}
+              showUserDetails
+              placeholder="Set lead"
+              buttonVariant="border-with-text"
+              buttonClassName="text-caption-sm-regular"
+              buttonContainerClassName="w-full text-left"
+              disabled={isBulkSaving}
+            />
+          </div>
+          <div className="flex items-center gap-1">
+            <select
+              aria-label="How to change assignees"
+              className={selectClass}
+              value={assigneeMode}
+              onChange={(event) => setAssigneeMode(event.target.value as TAssigneeMode)}
+              disabled={isBulkSaving}
+            >
+              <option value="add">Add assignees</option>
+              <option value="replace">Replace assignees</option>
+              <option value="remove">Remove assignees</option>
+            </select>
+            <div className="w-28">
+              <MemberDropdown
+                value={pickedAssignees}
+                onChange={(value) => setPickedAssignees(value)}
+                onClose={applyPickedAssignees}
+                projectId={projectId}
+                multiple
+                showUserDetails
+                placeholder="Pick people"
+                buttonVariant="border-with-text"
+                buttonClassName="text-caption-sm-regular"
+                buttonContainerClassName="w-full text-left"
+                disabled={isBulkSaving}
+              />
+            </div>
+          </div>
+          <div className="w-32">
+            <StateDropdown
+              value={undefined}
+              onChange={(value) => void bulkState(value)}
+              projectId={projectId}
+              buttonVariant="border-with-text"
+              buttonClassName="text-caption-sm-regular"
+              buttonContainerClassName="w-full text-left"
+              placeholder="Set state"
+              disabled={isBulkSaving}
+            />
+          </div>
+          <div className="w-28">
+            <DateDropdown
+              value={null}
+              onChange={(value) => {
+                if (!value) return;
+                const day = fromDay(toDay(localIso(value))!);
+                void bulkUpdate("Start date set", (issue) =>
+                  issue.start_date === day || (issue.target_date && issue.target_date < day)
+                    ? null
+                    : { start_date: day }
+                );
+              }}
+              placeholder="Set start"
+              buttonVariant="border-with-text"
+              buttonClassName="text-caption-sm-regular"
+              buttonContainerClassName="w-full text-left"
+              disabled={isBulkSaving}
+            />
+          </div>
+          <div className="w-28">
+            <DateDropdown
+              value={null}
+              onChange={(value) => {
+                if (!value) return;
+                const day = fromDay(toDay(localIso(value))!);
+                void bulkUpdate("Due date set", (issue) =>
+                  issue.target_date === day || (issue.start_date && issue.start_date > day)
+                    ? null
+                    : { target_date: day }
+                );
+              }}
+              placeholder="Set due"
+              buttonVariant="border-with-text"
+              buttonClassName="text-caption-sm-regular"
+              buttonContainerClassName="w-full text-left"
+              disabled={isBulkSaving}
+            />
+          </div>
+          <button
+            type="button"
+            aria-label="Clear selection"
+            title="Clear selection (Esc)"
+            onClick={clearSelection}
+            className="flex size-6 items-center justify-center rounded-sm text-secondary hover:bg-layer-1"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 });
+
+/** Group header checkbox: ticked when everything under it is selected, dashed when only some are. */
+function GroupCheckbox(props: { ids: string[]; selected: ReadonlySet<string>; onToggle: () => void }) {
+  const { ids, selected, onToggle } = props;
+  const count = ids.filter((id) => selected.has(id)).length;
+  return (
+    <input
+      type="checkbox"
+      aria-label="Select everything in this group"
+      checked={count > 0 && count === ids.length}
+      ref={(element) => {
+        if (element) element.indeterminate = count > 0 && count < ids.length;
+      }}
+      onChange={onToggle}
+      className={`size-3.5 flex-shrink-0 cursor-pointer accent-[#3E63DD] ${
+        selected.size > 0 ? "" : "opacity-0 group-hover/header:opacity-100 focus:opacity-100"
+      }`}
+    />
+  );
+}
 
 /** Date picked in the viewer's calendar -> "YYYY-MM-DD" in that calendar. */
 const localIso = (value: Date): string =>

@@ -71,12 +71,17 @@ export const CompletionDateModal = observer(function CompletionDateModal() {
             onChange={(event) => setDay(event.target.value)}
             className="rounded-md border-[0.5px] border-subtle bg-surface-1 px-2 py-1.5 text-13 text-primary outline-none focus:border-accent-strong"
           />
-          <p className="text-11 text-tertiary">
-            {request.startDate ? `Started ${renderFormattedDate(request.startDate)}` : "No start date"}
-            {" · "}
-            {request.dueDate ? `Due ${renderFormattedDate(request.dueDate)}` : "No due date"}
-            {late && <span className="text-danger-primary"> · finished after the due date</span>}
-          </p>
+          {(request.startDate || request.dueDate) && (
+            <p className="text-11 text-tertiary">
+              {[
+                request.startDate && `Started ${renderFormattedDate(request.startDate)}`,
+                request.dueDate && `Due ${renderFormattedDate(request.dueDate)}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              {late && <span className="text-danger-primary"> · finished after the due date</span>}
+            </p>
+          )}
           {day > today && <p className="text-11 text-danger-primary">The end date can't be in the future.</p>}
           {!!minDay && !!day && day < minDay && (
             <p className="text-11 text-danger-primary">The end date can't be before the start date.</p>

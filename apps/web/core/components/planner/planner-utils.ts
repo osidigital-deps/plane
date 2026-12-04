@@ -59,6 +59,8 @@ export type TPlannerGroupRow = {
   depth: number;
   rollup: TPlannerRollup;
   collapsed: boolean;
+  /** every work item under this group, collapsed or not (for selecting the whole group) */
+  issueIds: string[];
 };
 
 export type TPlannerIssueRow = { kind: "issue"; key: string; issue: TPlannerIssue; depth: number };
@@ -227,7 +229,16 @@ export const buildRows = (issues: TPlannerIssue[], options: TBuildOptions): TPla
       for (const issue of members)
         addToRollup(rollup, issue, issue.state_id ? states[issue.state_id] : undefined, today);
       const isCollapsed = collapsed.has(key);
-      rows.push({ kind: "group", key, groupBy, value, depth, rollup, collapsed: isCollapsed });
+      rows.push({
+        kind: "group",
+        key,
+        groupBy,
+        value,
+        depth,
+        rollup,
+        collapsed: isCollapsed,
+        issueIds: members.map((issue) => issue.id),
+      });
       if (!isCollapsed) walk(members, depth + 1, key);
     }
   };
@@ -331,3 +342,47 @@ export const BAND_COLORS = [
 ] as const;
 
 export const bandColor = (band: number): string | null => (band < 0 ? null : BAND_COLORS[band % BAND_COLORS.length]);
+
+/** Work item ids shown between two rows (inclusive), in display order: shift-click selection. */
+export const idsBetween = (rows: TPlannerRow[], fromId: string, toId: string): string[] => {
+  const ids = rows.flatMap((row) => (row.kind === "issue" ? [row.issue.id] : []));
+  const a = ids.indexOf(fromId);
+  const b = ids.indexOf(toId);
+  if (a < 0 || b < 0) return b < 0 ? [] : [toId];
+  return [...new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1))];
+};
+
+/** Select or unselect a set of ids: all of them on when any is off, otherwise all off. */
+export const toggleMany = (selected: ReadonlySet<string>, ids: string[]): Set<string> => {
+  const next = new Set(selected);
+  const allOn = ids.length > 0 && ids.every((id) => next.has(id));
+  for (const id of ids) {
+    if (allOn) next.delete(id);
+    else next.add(id);
+  }
+  return next;
+};
+
+export type TAssigneeMode = "add" | "replace" | "remove";
+
+/** Assignees after a bulk change. */
+export const applyAssignees = (current: string[], picked: string[], mode: TAssigneeMode): string[] => {
+  if (mode === "replace") return [...picked];
+  if (mode === "remove") return current.filter((id) => !picked.includes(id));
+  return [...new Set([...current, ...picked])];
+};
+
+/** Run async work over items a few at a time; resolves with the items that failed. */
+export const runInBatches = async <T>(items: T[], size: number, work: (item: T) => Promise<unknown>): Promise<T[]> => {
+  const failed: T[] = [];
+  for (let i = 0; i < items.length; i += size) {
+    const batch = items.slice(i, i + size);
+    // batches run one after another so the server is not flooded
+    // oxlint-disable-next-line no-await-in-loop
+    const results = await Promise.allSettled(batch.map((item) => work(item)));
+    results.forEach((result, index) => {
+      if (result.status === "rejected") failed.push(batch[index]);
+    });
+  }
+  return failed;
+};

@@ -7,16 +7,20 @@
 import { describe, expect, it } from "vitest";
 import type { TPlannerIssue, TPlannerStateInfo } from "./planner-utils";
 import {
+  applyAssignees,
   bandColor,
   barStatus,
   buildRows,
   clampColumnWidth,
   epicRoots,
+  idsBetween,
   fromDay,
   resolveColumnWidths,
   shiftDates,
+  runInBatches,
   timelineRange,
   toDay,
+  toggleMany,
   topGroupBands,
   workingDays,
 } from "./planner-utils";
@@ -284,5 +288,57 @@ describe("group colours", () => {
   it("has no bands when nothing is grouped", () => {
     const rows = buildRows([issue({ id: "a" })], { levels: [], states, collapsed: new Set(), today: TODAY });
     expect(topGroupBands(rows)).toEqual([-1]);
+  });
+});
+
+describe("multi-select", () => {
+  const rows = buildRows(
+    [
+      issue({ id: "a", lead_id: "x" }),
+      issue({ id: "b", lead_id: "x" }),
+      issue({ id: "c", lead_id: "y" }),
+      issue({ id: "d", lead_id: "y" }),
+    ],
+    { levels: ["lead"], states, collapsed: new Set(["/lead:y"]), today: TODAY }
+  );
+
+  it("knows every item under a group, even a collapsed one", () => {
+    const groups = rows.filter((row) => row.kind === "group");
+    expect(groups.map((row) => row.kind === "group" && row.issueIds)).toEqual([
+      ["a", "b"],
+      ["c", "d"],
+    ]);
+  });
+
+  it("selects a range of shown rows either way", () => {
+    expect(idsBetween(rows, "b", "a")).toEqual(["a", "b"]);
+    expect(idsBetween(rows, "a", "a")).toEqual(["a"]);
+    expect(idsBetween(rows, "gone", "b")).toEqual(["b"]);
+  });
+
+  it("toggles a group: on unless all are on", () => {
+    const some = toggleMany(new Set(["a"]), ["a", "b"]);
+    expect(some).toEqual(new Set(["a", "b"]));
+    expect([...toggleMany(some, ["a", "b"])]).toEqual([]);
+  });
+
+  it("adds, replaces or removes assignees", () => {
+    expect(applyAssignees(["p", "q"], ["q", "r"], "add")).toEqual(["p", "q", "r"]);
+    expect(applyAssignees(["p", "q"], ["r"], "replace")).toEqual(["r"]);
+    expect(applyAssignees(["p", "q"], ["q"], "remove")).toEqual(["p"]);
+  });
+
+  it("runs work in batches and reports what failed", async () => {
+    let running = 0;
+    let peak = 0;
+    const failed = await runInBatches([1, 2, 3, 4, 5], 2, async (n) => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await Promise.resolve();
+      running -= 1;
+      if (n === 4) throw new Error("nope");
+    });
+    expect(failed).toEqual([4]);
+    expect(peak).toBe(2);
   });
 });
