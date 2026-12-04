@@ -59,6 +59,26 @@ export const getLeadFilterConfig =
       ]),
     });
 
+// ------------ Reviewer filter ------------
+
+/**
+ * Get the reviewer filter config (the person who reviews a work item)
+ */
+export const getReviewerFilterConfig =
+  <P extends TFilterProperty>(key: P): TCreateFilterConfig<P, TCreateAssigneeFilterParams> =>
+  (params: TCreateAssigneeFilterParams) =>
+    createFilterConfig<P>({
+      id: key,
+      label: "Reviewer",
+      ...params,
+      icon: params.filterIcon,
+      supportedOperatorConfigsMap: new Map([
+        createOperatorConfigEntry(COLLECTION_OPERATOR.IN, params, (updatedParams) =>
+          getMemberMultiSelectConfig(updatedParams, EQUALITY_OPERATOR.EXACT)
+        ),
+      ]),
+    });
+
 // ------------ Mention filter ------------
 
 /**

@@ -10,7 +10,7 @@ import { xor } from "lodash-es";
 import { observer } from "mobx-react";
 import { useParams } from "next/navigation";
 // icons
-import { Crown, Paperclip } from "lucide-react";
+import { Crown, Paperclip, UserCheck } from "lucide-react";
 // i18n
 import { useTranslation } from "@plane/i18n";
 import { LinkIcon, StartDatePropertyIcon, ViewsIcon, DueDatePropertyIcon } from "@plane/propel/icons";
@@ -119,6 +119,10 @@ export const IssueProperties = observer(function IssueProperties(props: IIssuePr
 
   const handleLead = async (leadId: string | null) => {
     if (updateIssue) await updateIssue(issue.project_id, issue.id, { lead_id: leadId });
+  };
+
+  const handleReviewer = async (reviewerId: string | null) => {
+    if (updateIssue) await updateIssue(issue.project_id, issue.id, { reviewer_id: reviewerId });
   };
 
   const handleAssignee = async (ids: string[]) => {
@@ -339,6 +343,28 @@ export const IssueProperties = observer(function IssueProperties(props: IIssuePr
             optionsClassName="z-10"
             renderByDefault={isMobile}
             icon={Crown}
+          />
+        </div>
+      </WithDisplayPropertiesHOC>
+
+      {/* reviewer */}
+      <WithDisplayPropertiesHOC displayProperties={displayProperties} displayPropertyKey="reviewer">
+        {/* oxlint-disable-next-line jsx_a11y/click-events-have-key-events oxlint-disable-next-line jsx_a11y/no-static-element-interactions */}
+        <div className="h-5" onFocus={handleEventPropagation} onClick={handleEventPropagation}>
+          <MemberDropdown
+            projectId={issue?.project_id}
+            value={issue?.reviewer_id ?? null}
+            onChange={handleReviewer}
+            disabled={isReadOnly}
+            multiple={false}
+            buttonVariant={issue.reviewer_id ? "transparent-without-text" : "border-without-text"}
+            buttonClassName={issue.reviewer_id ? "hover:bg-transparent px-0 ring-1 ring-sky-400/70 rounded-full" : ""}
+            showTooltip
+            tooltipContent={t("common.reviewer")}
+            placeholder={t("common.reviewer")}
+            optionsClassName="z-10"
+            renderByDefault={isMobile}
+            icon={UserCheck}
           />
         </div>
       </WithDisplayPropertiesHOC>

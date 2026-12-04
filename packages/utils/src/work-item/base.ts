@@ -311,6 +311,7 @@ export const getComputedDisplayProperties = (
   cycle: displayProperties?.cycle ?? true,
   issue_type: displayProperties?.issue_type ?? true,
   lead: displayProperties?.lead ?? true,
+  reviewer: displayProperties?.reviewer ?? true,
   actual_end_date: displayProperties?.actual_end_date ?? true,
 });
 

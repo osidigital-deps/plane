@@ -11,6 +11,7 @@
 
 export type TPlannerGroupKey =
   | "lead"
+  | "reviewer"
   | "assignee"
   | "state"
   | "state_group"
@@ -27,6 +28,7 @@ export type TPlannerIssue = {
   priority: string | null;
   type_id: string | null;
   lead_id?: string | null;
+  reviewer_id?: string | null;
   held_for_id?: string | null;
   parent_id?: string | null;
   module_ids?: string[] | null;
@@ -132,6 +134,8 @@ export const groupValues = (
       return issue.module_ids?.length ? [...issue.module_ids] : [NONE_VALUE];
     case "lead":
       return [issue.lead_id || NONE_VALUE];
+    case "reviewer":
+      return [issue.reviewer_id || NONE_VALUE];
     case "assignee":
       return issue.assignee_ids?.length ? [...issue.assignee_ids] : [NONE_VALUE];
     case "state":
@@ -146,6 +150,28 @@ export const groupValues = (
       return [NONE_VALUE];
   }
 };
+
+/** The reviewer filter value that stands for the signed-in user ("Reviewing: me"). */
+export const REVIEWING_ME = "me";
+
+/**
+ * Whether a work item passes the reviewer filter: no filter lets everything through, REVIEWING_ME
+ * keeps what the signed-in user reviews, any other value keeps what that person reviews.
+ */
+export const matchesReviewerFilter = (
+  issue: Pick<TPlannerIssue, "reviewer_id">,
+  filter: string | null,
+  currentUserId: string | null | undefined
+): boolean => {
+  if (!filter) return true;
+  const reviewerId = filter === REVIEWING_ME ? currentUserId : filter;
+  return !!reviewerId && issue.reviewer_id === reviewerId;
+};
+
+/** Everyone who reviews at least one of the work items, once each, in first-seen order. */
+export const reviewerIdsOf = (issues: Pick<TPlannerIssue, "reviewer_id">[]): string[] => [
+  ...new Set(issues.map((issue) => issue.reviewer_id).filter((id): id is string => !!id)),
+];
 
 export const barStatus = (issue: TPlannerIssue, state: TPlannerStateInfo | undefined, today: number): TBarStatus => {
   if (state?.group === "completed") return "done";

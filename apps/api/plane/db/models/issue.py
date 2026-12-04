@@ -180,6 +180,14 @@ class Issue(ChangeTrackerMixin, ProjectBaseModel):
         null=True,
         blank=True,
     )
+    # the person who reviews the work item
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="review_issues",
+        null=True,
+        blank=True,
+    )
     # while the work item is on hold: the work item that pushed it aside
     held_for = models.ForeignKey(
         "self",

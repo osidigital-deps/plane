@@ -160,6 +160,7 @@ def issue_export_task(
                 "created_by",
                 "estimate_point",
                 "lead",
+                "reviewer",
                 "held_for__project",
             )
             .prefetch_related(

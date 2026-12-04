@@ -194,6 +194,8 @@ def _plan_people(plan):
     for issue in plan.issues:
         if issue.lead_id and issue.lead_id not in plan.members:
             plan.people_dropped[issue.lead_id] = issue.lead.display_name
+        if issue.reviewer_id and issue.reviewer_id not in plan.members:
+            plan.people_dropped[issue.reviewer_id] = issue.reviewer.display_name
 
 
 def _plan_properties(plan):
@@ -459,6 +461,7 @@ def execute_move(plan, actor):
                 sort_order=sort_orders[state.id] if state else issue.sort_order,
                 parent_id=issue.parent_id if issue.id != plan.root.id else None,
                 lead_id=issue.lead_id if issue.lead_id in plan.members else None,
+                reviewer_id=issue.reviewer_id if issue.reviewer_id in plan.members else None,
                 held_for_id=held_for,
                 type_id=plan.type_map.get(issue.type_id) if issue.type_id else None,
                 estimate_point_id=None,

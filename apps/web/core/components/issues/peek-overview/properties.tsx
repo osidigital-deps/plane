@@ -5,7 +5,7 @@
  */
 
 import { observer } from "mobx-react";
-import { CirclePause, Crown, Timer } from "lucide-react";
+import { CirclePause, Crown, Timer, UserCheck } from "lucide-react";
 // i18n
 import { useTranslation } from "@plane/i18n";
 // ui icons
@@ -48,6 +48,10 @@ import { IssueTimeLog } from "@/components/timesheets/issue-time-log";
 
 function LeadIcon({ className }: { className?: string }) {
   return <Crown className={className} />;
+}
+
+function ReviewerIcon({ className }: { className?: string }) {
+  return <UserCheck className={className} />;
 }
 
 function HoldIcon({ className }: { className?: string }) {
@@ -123,6 +127,25 @@ export const PeekOverviewProperties = observer(function PeekOverviewProperties(p
             buttonContainerClassName="w-full text-left h-7.5"
             buttonClassName={`text-body-xs-medium justify-between ${issue?.lead_id ? "" : "text-placeholder"}`}
             hideIcon={!issue.lead_id}
+            dropdownArrow
+            dropdownArrowClassName="h-3.5 w-3.5 hidden group-hover:inline"
+          />
+        </SidebarPropertyListItem>
+
+        <SidebarPropertyListItem icon={ReviewerIcon} label={t("common.reviewer")}>
+          <MemberDropdown
+            value={issue?.reviewer_id ?? null}
+            onChange={(val) => issueOperations.update(workspaceSlug, projectId, issueId, { reviewer_id: val })}
+            disabled={disabled}
+            projectId={projectId}
+            placeholder="Add reviewer"
+            multiple={false}
+            showUserDetails
+            buttonVariant="transparent-with-text"
+            className="group w-full grow"
+            buttonContainerClassName="w-full text-left h-7.5"
+            buttonClassName={`text-body-xs-medium justify-between ${issue?.reviewer_id ? "" : "text-placeholder"}`}
+            hideIcon={!issue.reviewer_id}
             dropdownArrow
             dropdownArrowClassName="h-3.5 w-3.5 hidden group-hover:inline"
           />

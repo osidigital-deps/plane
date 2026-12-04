@@ -18,6 +18,7 @@ export type TIssueGroupByOptions =
   | "created_by"
   | "issue_type"
   | "lead"
+  | "reviewer"
   | "state_detail.group"
   | "project"
   | "assignees"
@@ -41,6 +42,8 @@ export type TIssueOrderByOptions =
   | "-assignees__first_name"
   | "lead__first_name"
   | "-lead__first_name"
+  | "reviewer__first_name"
+  | "-reviewer__first_name"
   | "labels__name"
   | "-labels__name"
   | "issue_module__module__name"
@@ -69,6 +72,7 @@ export type TIssueExtraOptions = "show_empty_groups" | "sub_issue";
 export type TIssueParams =
   | "priority"
   | "lead"
+  | "reviewer"
   | "state_group"
   | "state"
   | "assignees"
@@ -112,6 +116,7 @@ export const WORK_ITEM_FILTER_PROPERTY_KEYS = [
   "label_id",
   "type_id",
   "lead_id",
+  "reviewer_id",
   "state_id",
   "cycle_id",
   "module_id",
@@ -154,6 +159,7 @@ export interface IIssueFilterOptions {
   target_date?: string[] | null;
   issue_type?: string[] | null;
   lead?: string[] | null;
+  reviewer?: string[] | null;
 }
 
 export interface IIssueDisplayFilterOptions {
@@ -186,6 +192,7 @@ export interface IIssueDisplayProperties {
   cycle?: boolean;
   issue_type?: boolean;
   lead?: boolean;
+  reviewer?: boolean;
   actual_end_date?: boolean;
 }
 

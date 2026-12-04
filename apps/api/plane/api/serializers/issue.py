@@ -158,6 +158,18 @@ class IssueSerializer(BaseSerializer):
         ):
             raise serializers.ValidationError("Lead must be an active member of the project")
 
+        # The reviewer must be an active member (not a guest) of the project
+        if (
+            data.get("reviewer")
+            and not ProjectMember.objects.filter(
+                project_id=self.context.get("project_id"),
+                member_id=data.get("reviewer").id,
+                is_active=True,
+                role__gte=15,
+            ).exists()
+        ):
+            raise serializers.ValidationError("Reviewer must be an active member of the project")
+
         # held_for must be another work item in the same workspace
         if data.get("held_for"):
             held_for = data.get("held_for")

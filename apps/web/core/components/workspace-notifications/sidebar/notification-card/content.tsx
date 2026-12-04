@@ -62,6 +62,11 @@ export const BASE_NOTIFICATION_CONTENT_MAP: TNotificationContentMap = {
     value: newValue ? newValue : oldValue,
     showConnector: false,
   }),
+  reviewer: ({ newValue, oldValue }) => ({
+    action: newValue ? "set the reviewer to" : "removed the reviewer",
+    value: newValue ? newValue : oldValue,
+    showConnector: false,
+  }),
   project: ({ oldValue, newValue }) => ({
     action: `moved this work item from ${oldValue} to`,
     value: newValue,

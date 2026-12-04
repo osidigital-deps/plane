@@ -31,6 +31,7 @@ export enum EServerGroupByToFilterOptions {
   "created_by" = "created_by",
   "type_id" = "issue_type",
   "lead_id" = "lead",
+  "reviewer_id" = "reviewer",
 }
 
 export enum EIssueFilterType {
@@ -153,6 +154,7 @@ export const ISSUE_DISPLAY_FILTERS_BY_PAGE: TIssueFiltersToDisplayByPageType = {
       "label_id",
       "type_id",
       "lead_id",
+      "reviewer_id",
       "start_date",
       "target_date",
     ],
@@ -167,6 +169,7 @@ export const ISSUE_DISPLAY_FILTERS_BY_PAGE: TIssueFiltersToDisplayByPageType = {
             "priority",
             "labels",
             "lead",
+            "reviewer",
             "assignees",
             "created_by",
             "issue_type",
@@ -189,6 +192,7 @@ export const ISSUE_DISPLAY_FILTERS_BY_PAGE: TIssueFiltersToDisplayByPageType = {
       "label_id",
       "type_id",
       "lead_id",
+      "reviewer_id",
       "assignee_id",
       "created_by_id",
       "subscriber_id",
@@ -233,6 +237,7 @@ export const ISSUE_DISPLAY_FILTERS_BY_PAGE: TIssueFiltersToDisplayByPageType = {
       "label_id",
       "type_id",
       "lead_id",
+      "reviewer_id",
       "start_date",
       "target_date",
     ],
@@ -247,6 +252,7 @@ export const ISSUE_DISPLAY_FILTERS_BY_PAGE: TIssueFiltersToDisplayByPageType = {
             "module",
             "labels",
             "lead",
+            "reviewer",
             "assignees",
             "created_by",
             "issue_type",
@@ -263,7 +269,18 @@ export const ISSUE_DISPLAY_FILTERS_BY_PAGE: TIssueFiltersToDisplayByPageType = {
       kanban: {
         display_properties: ISSUE_DISPLAY_PROPERTIES_KEYS,
         display_filters: {
-          group_by: ["state", "priority", "cycle", "module", "labels", "lead", "assignees", "created_by", "issue_type"],
+          group_by: [
+            "state",
+            "priority",
+            "cycle",
+            "module",
+            "labels",
+            "lead",
+            "reviewer",
+            "assignees",
+            "created_by",
+            "issue_type",
+          ],
           sub_group_by: [
             "state",
             "priority",
@@ -271,6 +288,7 @@ export const ISSUE_DISPLAY_FILTERS_BY_PAGE: TIssueFiltersToDisplayByPageType = {
             "module",
             "labels",
             "lead",
+            "reviewer",
             "assignees",
             "created_by",
             "issue_type",

@@ -257,7 +257,7 @@ export const MoveWorkItemModal = observer(function MoveWorkItemModal(props: Prop
             )}
             {preview.people_dropped.length > 0 && (
               <p className="text-secondary">
-                Not members there, so removed as assignee or lead: {preview.people_dropped.join(", ")}
+                Not members there, so removed as assignee, lead or reviewer: {preview.people_dropped.join(", ")}
               </p>
             )}
             {preview.dropped.length > 0 && <p className="text-secondary">Left behind: {preview.dropped.join(", ")}</p>}

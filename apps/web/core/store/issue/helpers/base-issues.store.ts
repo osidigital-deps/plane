@@ -122,6 +122,7 @@ export const ISSUE_GROUP_BY_KEY: Record<TIssueDisplayFilterOptions, keyof TIssue
   created_by: "created_by",
   issue_type: "type_id",
   lead: "lead_id",
+  reviewer: "reviewer_id",
   assignees: "assignee_ids",
   target_date: "target_date",
   cycle: "cycle_id",
@@ -140,6 +141,7 @@ export const ISSUE_FILTER_DEFAULT_DATA: Record<TIssueDisplayFilterOptions, keyof
   created_by: "created_by",
   issue_type: "type_id",
   lead: "lead_id",
+  reviewer: "reviewer_id",
   assignees: "assignee_ids",
   target_date: "target_date",
   team_project: "project_id",
@@ -160,6 +162,8 @@ const ISSUE_ORDERBY_KEY: Record<TIssueOrderByOptions, keyof TIssue> = {
   "-assignees__first_name": "assignee_ids",
   lead__first_name: "lead_id",
   "-lead__first_name": "lead_id",
+  reviewer__first_name: "reviewer_id",
+  "-reviewer__first_name": "reviewer_id",
   labels__name: "label_ids",
   "-labels__name": "label_ids",
   issue_module__module__name: "module_ids",
@@ -1984,6 +1988,21 @@ export abstract class BaseIssuesStore implements IBaseIssuesStore {
             array,
             [(issue) => (issue?.lead_id ? 0 : 1), leadName],
             ["asc", key === "lead__first_name" ? "asc" : "desc"]
+          )
+        );
+      }
+
+      case "reviewer__first_name":
+      case "-reviewer__first_name": {
+        const reviewerName = (issue: TIssue) =>
+          issue?.reviewer_id
+            ? (this.rootIssueStore.rootStore.memberRoot.getUserDetails(issue.reviewer_id)?.first_name ?? "")
+            : "";
+        return getIssueIds(
+          orderBy(
+            array,
+            [(issue) => (issue?.reviewer_id ? 0 : 1), reviewerName],
+            ["asc", key === "reviewer__first_name" ? "asc" : "desc"]
           )
         );
       }

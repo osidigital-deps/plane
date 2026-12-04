@@ -57,7 +57,7 @@ class IssueMoveEndpoint(BaseAPIView):
     def _load(self, request, slug, project_id, issue_id):
         issue = (
             Issue.objects.filter(pk=issue_id, project_id=project_id, workspace__slug=slug)
-            .select_related("project", "workspace", "state", "parent__project", "type", "lead")
+            .select_related("project", "workspace", "state", "parent__project", "type", "lead", "reviewer")
             .first()
         )
         if issue is None:

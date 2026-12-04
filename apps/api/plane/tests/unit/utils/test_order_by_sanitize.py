@@ -109,6 +109,8 @@ class TestIssueOrderBySanitization:
             "state__name",
             "state__group",
             "assignees__first_name",
+            "lead__first_name",
+            "reviewer__first_name",
             "labels__name",
         ],
     )

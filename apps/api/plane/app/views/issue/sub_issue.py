@@ -159,6 +159,7 @@ class SubIssuesEndpoint(BaseAPIView):
                 "sub_issues_count",
                 "type_id",
                 "lead_id",
+                "reviewer_id",
                 "held_for_id",
                 "created_at",
                 "updated_at",

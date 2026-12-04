@@ -61,6 +61,7 @@ import { ISSUE_GROUP_BY_OPTIONS } from "@plane/constants";
 import {
   SpreadsheetAssigneeColumn,
   SpreadsheetLeadColumn,
+  SpreadsheetReviewerColumn,
   SpreadsheetActualEndDateColumn,
   SpreadsheetAttachmentColumn,
   SpreadsheetCreatedOnColumn,
@@ -157,6 +158,7 @@ export const getGroupByColumns = ({
     created_by: getCreatedByColumns,
     issue_type: getIssueTypeColumns,
     lead: getLeadColumns,
+    reviewer: getReviewerColumns,
     team_project: getTeamProjectColumns,
   };
 
@@ -347,6 +349,25 @@ const getLeadColumns = ({ isWorkspaceLevel, projectId }: TGetColumns): IGroupByC
     });
   });
   columns.push({ id: "None", name: "No lead", icon: <Avatar size="md" />, payload: { lead_id: null } });
+  return columns;
+};
+
+const getReviewerColumns = ({ isWorkspaceLevel, projectId }: TGetColumns): IGroupByColumn[] | undefined => {
+  const { getUserDetails } = store.memberRoot;
+  const { memberIds } = getScopeMemberIds({ isWorkspaceLevel, projectId });
+  if (!memberIds) return [];
+  const columns: IGroupByColumn[] = [];
+  memberIds.forEach((memberId) => {
+    const member = getUserDetails(memberId);
+    if (!member) return;
+    columns.push({
+      id: memberId,
+      name: member?.display_name || "",
+      icon: <Avatar name={member?.display_name} src={getFileURL(member?.avatar_url ?? "")} size="md" />,
+      payload: { reviewer_id: memberId },
+    });
+  });
+  columns.push({ id: "None", name: "No reviewer", icon: <Avatar size="md" />, payload: { reviewer_id: null } });
   return columns;
 };
 
@@ -891,6 +912,7 @@ export const SpreadSheetPropertyIconMap: Record<string, FC<ISvgIcons>> = {
 export const SPREADSHEET_COLUMNS: { [key in keyof IIssueDisplayProperties]: TSpreadsheetColumn } = {
   assignee: SpreadsheetAssigneeColumn,
   lead: SpreadsheetLeadColumn,
+  reviewer: SpreadsheetReviewerColumn,
   created_on: SpreadsheetCreatedOnColumn,
   due_date: SpreadsheetDueDateColumn,
   actual_end_date: SpreadsheetActualEndDateColumn,

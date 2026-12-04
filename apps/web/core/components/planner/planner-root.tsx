@@ -8,7 +8,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
-import { ChevronDown, ChevronRight, Crown, Layers, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Crown, Layers, Search, UserCheck, X } from "lucide-react";
 import { TOAST_TYPE, setToast } from "@plane/propel/toast";
 import type { TIssue } from "@plane/types";
 import { Avatar } from "@plane/ui";
@@ -24,6 +24,7 @@ import { useMember } from "@/hooks/store/use-member";
 import { useModule } from "@/hooks/store/use-module";
 import { useProject } from "@/hooks/store/use-project";
 import { useProjectState } from "@/hooks/store/use-project-state";
+import { useUser } from "@/hooks/store/user";
 import { useProjectIssueTypes } from "@/hooks/use-project-issue-types";
 // services
 import { IssueService } from "@/services/issue/issue.service";
@@ -40,6 +41,7 @@ import type {
 } from "./planner-utils";
 import {
   NONE_VALUE,
+  REVIEWING_ME,
   applyAssignees,
   bandColor,
   barStatus,
@@ -50,7 +52,9 @@ import {
   idsBetween,
   isWeekend,
   fitColumnsToWidth,
+  matchesReviewerFilter,
   resolveColumnWidths,
+  reviewerIdsOf,
   runInBatches,
   shiftDates,
   timelineRange,
@@ -70,6 +74,7 @@ type TZoom = keyof typeof ZOOMS;
 
 const GROUP_OPTIONS: { key: TPlannerGroupKey; label: string }[] = [
   { key: "lead", label: "Lead" },
+  { key: "reviewer", label: "Reviewer" },
   { key: "assignee", label: "Assignee" },
   { key: "state", label: "State" },
   { key: "state_group", label: "State group" },
@@ -104,6 +109,7 @@ const BAR_STYLE: Record<string, { fill: string; label: string }> = {
 const COLUMNS = [
   { key: "name", label: "Work item", width: 280 },
   { key: "lead", label: "Lead", width: 120 },
+  { key: "reviewer", label: "Reviewer", width: 120 },
   { key: "assignees", label: "Assignees", width: 104 },
   { key: "state", label: "State", width: 128 },
   { key: "start", label: "Start", width: 104 },
@@ -170,6 +176,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     project: { fetchProjectMembers, getProjectMemberIds },
   } = useMember();
   const { peekIssue, setPeekIssue } = useIssueDetail();
+  const { data: currentUser } = useUser();
   const { getModuleById, getProjectModuleIds, fetchModules } = useModule();
   const project = getProjectById(projectId);
   const { issueTypes } = useProjectIssueTypes(workspaceSlug, projectId, !!project?.is_issue_type_enabled);
@@ -178,6 +185,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [leadFilter, setLeadFilter] = useState<string | null>(null);
+  // REVIEWING_ME (the signed-in user), a person's id, or null for all reviewers
+  const [reviewerFilter, setReviewerFilter] = useState<string | null>(null);
   const [drag, setDrag] = useState<TDrag | null>(null);
   // multi-select
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -299,6 +308,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     const needle = search.trim().toLowerCase();
     return (issues ?? []).filter((issue) => {
       if (leadFilter && issue.lead_id !== leadFilter) return false;
+      if (!matchesReviewerFilter(issue, reviewerFilter, currentUser?.id)) return false;
       if (prefs.hideDone) {
         const group = issue.state_id ? states[issue.state_id]?.group : undefined;
         if (group === "completed" || group === "cancelled") return false;
@@ -307,7 +317,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
         return false;
       return true;
     });
-  }, [issues, leadFilter, prefs.hideDone, search, states, project?.identifier]);
+  }, [issues, leadFilter, reviewerFilter, currentUser?.id, prefs.hideDone, search, states, project?.identifier]);
 
   const memberName = useCallback(
     (id: string) => (id === NONE_VALUE ? "" : (getUserDetails(id)?.display_name ?? "")),
@@ -319,6 +329,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     const ids = new Set<string>();
     for (const issue of issues ?? []) {
       if (issue.lead_id) ids.add(issue.lead_id);
+      if (issue.reviewer_id) ids.add(issue.reviewer_id);
       for (const id of issue.assignee_ids ?? []) ids.add(id);
     }
     // oxlint-disable-next-line unicorn/no-array-sort -- sorting a fresh copy
@@ -563,15 +574,20 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   // ---- rendering helpers ----
   const renderGroupLabel = (row: TPlannerGroupRow) => {
     const { groupBy, value } = row;
-    if (groupBy === "lead" || groupBy === "assignee") {
+    if (groupBy === "lead" || groupBy === "reviewer" || groupBy === "assignee") {
       if (value === NONE_VALUE)
-        return <span className="text-tertiary">{groupBy === "lead" ? "No lead" : "Unassigned"}</span>;
+        return (
+          <span className="text-tertiary">
+            {groupBy === "lead" ? "No lead" : groupBy === "reviewer" ? "No reviewer" : "Unassigned"}
+          </span>
+        );
       const member = getUserDetails(value);
       return (
         <span className="flex min-w-0 items-center gap-1.5">
           <Avatar name={member?.display_name} src={getFileURL(member?.avatar_url ?? "")} size="sm" />
           <span className="truncate">{member?.display_name ?? "Former member"}</span>
           {groupBy === "lead" && <Crown className="text-amber-500 size-3 flex-shrink-0" />}
+          {groupBy === "reviewer" && <UserCheck className="text-sky-500 size-3 flex-shrink-0" />}
         </span>
       );
     }
@@ -653,6 +669,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     [issues]
   );
 
+  const reviewerIds = useMemo(() => reviewerIdsOf(issues ?? []), [issues]);
+
   const selectClass =
     "h-7 rounded-md border border-subtle bg-layer-1 px-2 text-caption-md-regular text-primary outline-none";
 
@@ -723,6 +741,20 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
           >
             <option value="">All leads</option>
             {leadIds.map((id) => (
+              <option key={id} value={id}>
+                {memberName(id)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by reviewer"
+            className={selectClass}
+            value={reviewerFilter ?? ""}
+            onChange={(event) => setReviewerFilter(event.target.value || null)}
+          >
+            <option value={REVIEWING_ME}>Reviewing: me</option>
+            <option value="">All reviewers</option>
+            {reviewerIds.map((id) => (
               <option key={id} value={id}>
                 {memberName(id)}
               </option>
@@ -1007,6 +1039,20 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                           renderByDefault={false}
                         />
                       </div>
+                      <div style={{ width: widths.reviewer }} className="px-1">
+                        <MemberDropdown
+                          value={issue.reviewer_id ?? null}
+                          onChange={(value) => void patchIssue(issue.id, { reviewer_id: value })}
+                          projectId={projectId}
+                          multiple={false}
+                          showUserDetails
+                          placeholder="Reviewer"
+                          buttonVariant="transparent-with-text"
+                          buttonClassName="text-caption-sm-regular"
+                          buttonContainerClassName="w-full text-left"
+                          renderByDefault={false}
+                        />
+                      </div>
                       <div style={{ width: widths.assignees }} className="px-1">
                         <MemberDropdown
                           value={issue.assignee_ids ?? []}
@@ -1226,6 +1272,24 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
               multiple={false}
               showUserDetails
               placeholder="Set lead"
+              buttonVariant="border-with-text"
+              buttonClassName="text-caption-sm-regular"
+              buttonContainerClassName="w-full text-left"
+              disabled={isBulkSaving}
+            />
+          </div>
+          <div className="w-32">
+            <MemberDropdown
+              value={null}
+              onChange={(value) =>
+                void bulkUpdate("Reviewer set", (issue) =>
+                  issue.reviewer_id === value ? null : { reviewer_id: value }
+                )
+              }
+              projectId={projectId}
+              multiple={false}
+              showUserDetails
+              placeholder="Set reviewer"
               buttonVariant="border-with-text"
               buttonClassName="text-caption-sm-regular"
               buttonContainerClassName="w-full text-left"

@@ -26,6 +26,7 @@ import {
   SignalMediumIcon,
   MessageSquareIcon,
   UsersIcon,
+  UserCheck,
 } from "lucide-react";
 import {
   BlockedIcon,
@@ -212,6 +213,30 @@ const activityDetails: {
       );
     },
     icon: <Crown size={12} className="text-secondary" aria-hidden="true" />,
+  },
+  reviewer: {
+    message: (activity, showIssue) => {
+      const target = showIssue ? (
+        <>
+          {" "}
+          on <IssueLink activity={activity} />
+        </>
+      ) : null;
+      if (!activity.new_value)
+        return (
+          <>
+            removed the reviewer <UserLink activity={activity} />
+            {target}
+          </>
+        );
+      return (
+        <>
+          set the reviewer to <UserLink activity={activity} />
+          {target}
+        </>
+      );
+    },
+    icon: <UserCheck size={12} className="text-secondary" aria-hidden="true" />,
   },
   project: {
     message: (activity, showIssue) => (

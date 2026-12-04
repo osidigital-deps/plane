@@ -39,6 +39,7 @@ class ViewIssueListSerializer(serializers.Serializer):
             "cycle_id": instance.cycle_id,
             "type_id": instance.type_id,
             "lead_id": instance.lead_id,
+            "reviewer_id": instance.reviewer_id,
             "held_for_id": instance.held_for_id,
             "sub_issues_count": instance.sub_issues_count,
             "created_at": instance.created_at,

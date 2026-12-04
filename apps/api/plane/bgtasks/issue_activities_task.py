@@ -211,6 +211,60 @@ def track_lead(
     )
 
 
+# Track changes in the reviewer of the issue
+def track_reviewer(
+    requested_data,
+    current_instance,
+    issue_id,
+    project_id,
+    workspace_id,
+    actor_id,
+    issue_activities,
+    epoch,
+):
+    current_reviewer_id = current_instance.get("reviewer_id") or current_instance.get("reviewer")
+    requested_reviewer_id = requested_data.get("reviewer_id") or requested_data.get("reviewer")
+    if current_reviewer_id is not None and not is_valid_uuid(current_reviewer_id):
+        return
+    if requested_reviewer_id is not None and not is_valid_uuid(requested_reviewer_id):
+        return
+    if str(current_reviewer_id or "") == str(requested_reviewer_id or ""):
+        return
+    old_reviewer = User.objects.filter(pk=current_reviewer_id).first() if current_reviewer_id else None
+    new_reviewer = User.objects.filter(pk=requested_reviewer_id).first() if requested_reviewer_id else None
+    # The reviewer follows the work item like the lead does, so they get its notifications.
+    if new_reviewer:
+        IssueSubscriber.objects.bulk_create(
+            [
+                IssueSubscriber(
+                    subscriber_id=new_reviewer.id,
+                    issue_id=issue_id,
+                    workspace_id=workspace_id,
+                    project_id=project_id,
+                    created_by_id=new_reviewer.id,
+                    updated_by_id=new_reviewer.id,
+                )
+            ],
+            ignore_conflicts=True,
+        )
+    issue_activities.append(
+        IssueActivity(
+            issue_id=issue_id,
+            actor_id=actor_id,
+            verb="updated",
+            old_value=old_reviewer.display_name if old_reviewer else "",
+            new_value=new_reviewer.display_name if new_reviewer else "",
+            field="reviewer",
+            project_id=project_id,
+            workspace_id=workspace_id,
+            comment="set the reviewer to" if new_reviewer else "removed the reviewer",
+            old_identifier=old_reviewer.id if old_reviewer else None,
+            new_identifier=new_reviewer.id if new_reviewer else None,
+            epoch=epoch,
+        )
+    )
+
+
 # Track the work item this one was put on hold for
 def track_held_for(
     requested_data,
@@ -723,6 +777,17 @@ def create_issue_activity(
             issue_activities,
             epoch,
         )
+    if requested_data.get("reviewer_id"):
+        track_reviewer(
+            requested_data,
+            {},
+            issue_id,
+            project_id,
+            workspace_id,
+            actor_id,
+            issue_activities,
+            epoch,
+        )
 
 
 def update_issue_activity(
@@ -747,6 +812,7 @@ def update_issue_activity(
         "label_ids": track_labels,
         "assignee_ids": track_assignees,
         "lead_id": track_lead,
+        "reviewer_id": track_reviewer,
         "held_for_id": track_held_for,
         "estimate_point": track_estimate_points,
         "archived_at": track_archive_at,

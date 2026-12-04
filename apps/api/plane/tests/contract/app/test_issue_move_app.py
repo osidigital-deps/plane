@@ -115,7 +115,7 @@ class TestMoveWithinWorkspace:
     def test_preview_explains_the_mapping(self, session_client, workspace, source, target, teammate):
         project, states = source
         bug = Label.objects.create(name="Bug", project=project, workspace=workspace, color="#f00")
-        issue = _issue(project, states["review"], lead=teammate)
+        issue = _issue(project, states["review"], lead=teammate, reviewer=teammate)
         IssueLabel.objects.create(issue=issue, label=bug, project=project, workspace=workspace)
         cycle = Cycle.objects.create(name="C1", project=project, workspace=workspace, owned_by=project.workspace.owner)
         CycleIssue.objects.create(issue=issue, cycle=cycle, project=project, workspace=workspace)
@@ -140,7 +140,7 @@ class TestMoveWithinWorkspace:
         project, states = source
         tproject, tstates = target
         existing = _issue(tproject, tstates["backlog"], name="already there")  # TGT-1
-        root = _issue(project, states["doing"], name="root", lead=create_user)
+        root = _issue(project, states["doing"], name="root", lead=create_user, reviewer=create_user)
         child = _issue(project, states["done"], name="child", parent=root)
         IssueAssignee.objects.create(issue=root, assignee=create_user, project=project, workspace=workspace)
         IssueAssignee.objects.create(issue=root, assignee=teammate, project=project, workspace=workspace)
@@ -167,6 +167,7 @@ class TestMoveWithinWorkspace:
         assert child.state_id == tstates["done"].id
         assert child.parent_id == root.id  # the tree stays intact
         assert root.lead_id == create_user.id  # member of the target, so kept
+        assert root.reviewer_id == create_user.id
         assert {root.sequence_id, child.sequence_id} == {existing.sequence_id + 1, existing.sequence_id + 2}
 
         assignees = set(IssueAssignee.objects.filter(issue=root).values_list("assignee_id", flat=True))

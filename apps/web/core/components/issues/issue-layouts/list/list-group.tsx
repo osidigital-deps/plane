@@ -168,6 +168,8 @@ export const ListGroup = observer(function ListGroup(props: Props) {
         preloadedData = { ...preloadedData, module_ids: [value] };
       } else if (groupByKey === "lead") {
         preloadedData = { ...preloadedData, lead_id: value === "None" ? null : value };
+      } else if (groupByKey === "reviewer") {
+        preloadedData = { ...preloadedData, reviewer_id: value === "None" ? null : value };
       } else if (groupByKey === "issue_type") {
         preloadedData = { ...preloadedData, type_id: value === "None" ? null : value };
       } else if (groupByKey === "created_by") {

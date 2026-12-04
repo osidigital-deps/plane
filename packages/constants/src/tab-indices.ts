@@ -12,6 +12,7 @@ export const ISSUE_FORM_TAB_INDICES = [
   "priority",
   "assignee_ids",
   "lead_id",
+  "reviewer_id",
   "label_ids",
   "start_date",
   "target_date",

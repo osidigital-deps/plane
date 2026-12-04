@@ -37,6 +37,7 @@ export enum EIssueGroupByToServerOptions {
   "created_by" = "created_by",
   "issue_type" = "type_id",
   "lead" = "lead_id",
+  "reviewer" = "reviewer_id",
   // eslint-disable-next-line @typescript-eslint/no-duplicate-enum-values
   "team_project" = "project_id",
 }
@@ -54,6 +55,7 @@ export enum EIssueGroupBYServerToProperty {
   "created_by" = "created_by",
   "type_id" = "type_id",
   "lead_id" = "lead_id",
+  "reviewer_id" = "reviewer_id",
 }
 
 export enum EIssueCommentAccessSpecifier {
@@ -102,6 +104,7 @@ export const DRAG_ALLOWED_GROUPS: TIssueGroupByOptions[] = [
   "module",
   "cycle",
   "lead",
+  "reviewer",
 ];
 
 export type TCreateModalStoreTypes =
@@ -128,6 +131,7 @@ export const ISSUE_GROUP_BY_OPTIONS: {
   { key: "module", titleTranslationKey: "common.module" }, // required this on my issues
   { key: "labels", titleTranslationKey: "common.labels" },
   { key: "lead", titleTranslationKey: "common.lead" },
+  { key: "reviewer", titleTranslationKey: "common.reviewer" },
   { key: "assignees", titleTranslationKey: "common.assignees" },
   { key: "created_by", titleTranslationKey: "common.created_by" },
   { key: "issue_type", titleTranslationKey: "common.work_item_type" },
@@ -164,6 +168,7 @@ export const ISSUE_DISPLAY_PROPERTIES_KEYS: (keyof IIssueDisplayProperties)[] = 
   "cycle",
   "issue_type",
   "lead",
+  "reviewer",
   "actual_end_date",
 ];
 
@@ -189,6 +194,7 @@ export const ISSUE_DISPLAY_PROPERTIES: {
     titleTranslationKey: "common.assignee",
   },
   { key: "lead", titleTranslationKey: "common.lead" },
+  { key: "reviewer", titleTranslationKey: "common.reviewer" },
   {
     key: "start_date",
     titleTranslationKey: "common.order_by.start_date",
@@ -225,6 +231,7 @@ export const SPREADSHEET_PROPERTY_LIST: (keyof IIssueDisplayProperties)[] = [
   "state",
   "priority",
   "lead",
+  "reviewer",
   "assignee",
   "labels",
   "modules",
@@ -255,6 +262,14 @@ export const SPREADSHEET_PROPERTY_DETAILS: {
     ascendingOrderKey: "lead__first_name",
     ascendingOrderTitle: "A",
     descendingOrderKey: "-lead__first_name",
+    descendingOrderTitle: "Z",
+    icon: "MembersPropertyIcon",
+  },
+  reviewer: {
+    i18n_title: "common.reviewer",
+    ascendingOrderKey: "reviewer__first_name",
+    ascendingOrderTitle: "A",
+    descendingOrderKey: "-reviewer__first_name",
     descendingOrderTitle: "Z",
     icon: "MembersPropertyIcon",
   },
@@ -392,5 +407,6 @@ export const FILTER_TO_ISSUE_MAP: Partial<Record<keyof IIssueFilterOptions, keyo
   state: "state_id",
   issue_type: "type_id",
   lead: "lead_id",
+  reviewer: "reviewer_id",
   state_group: "state__group",
 } as const;

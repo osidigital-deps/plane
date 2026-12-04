@@ -22,6 +22,7 @@ class LegacyToRichFiltersConverter:
         "created_by": "created_by_id",
         "issue_type": "type_id",
         "lead": "lead_id",
+        "reviewer": "reviewer_id",
         "state_group": "state_group",
         "priority": "priority",
         "project": "project_id",
@@ -40,6 +41,7 @@ class LegacyToRichFiltersConverter:
         "created_by_id",
         "type_id",
         "lead_id",
+        "reviewer_id",
         "project_id",
     }
 

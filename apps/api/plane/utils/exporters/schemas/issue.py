@@ -112,6 +112,7 @@ class IssueExportSchema(ExportSchema):
     link = ListField(label="Link")
     assignees = ListField(label="Assignees")
     lead = StringField(label="Lead")
+    reviewer = StringField(label="Reviewer")
     subscribers_count = NumberField(label="Subscribers Count")
     attachment_count = NumberField(label="Attachment Count")
     attachment_links = ListField(label="Attachment Links")
@@ -196,6 +197,11 @@ class IssueExportSchema(ExportSchema):
         if not i.lead:
             return ""
         return f"{i.lead.first_name} {i.lead.last_name}".strip()
+
+    def prepare_reviewer(self, i):
+        if not i.reviewer:
+            return ""
+        return f"{i.reviewer.first_name} {i.reviewer.last_name}".strip()
 
     def prepare_held_for(self, i):
         if not i.held_for:

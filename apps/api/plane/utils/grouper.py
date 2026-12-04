@@ -122,6 +122,7 @@ def issue_on_results(
         "sub_issues_count",
         "type_id",
         "lead_id",
+        "reviewer_id",
         "held_for_id",
         "created_at",
         "updated_at",
@@ -188,7 +189,7 @@ def issue_group_values(
             return list(queryset.filter(project_id=project_id)) + ["None"]
         return list(queryset) + ["None"]
 
-    if field == "lead_id":
+    if field in ("lead_id", "reviewer_id"):
         members = ProjectMember.objects.filter(workspace__slug=slug, is_active=True, role__gte=15)
         if project_id:
             members = members.filter(project_id=project_id)

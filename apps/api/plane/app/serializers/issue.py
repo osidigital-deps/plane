@@ -105,6 +105,9 @@ class IssueCreateSerializer(BaseSerializer):
     lead_id = serializers.PrimaryKeyRelatedField(
         source="lead", queryset=User.objects.all(), required=False, allow_null=True
     )
+    reviewer_id = serializers.PrimaryKeyRelatedField(
+        source="reviewer", queryset=User.objects.all(), required=False, allow_null=True
+    )
     held_for_id = serializers.PrimaryKeyRelatedField(
         source="held_for", queryset=Issue.issue_objects.all(), required=False, allow_null=True
     )
@@ -187,6 +190,18 @@ class IssueCreateSerializer(BaseSerializer):
             ).exists()
         ):
             raise serializers.ValidationError("Lead must be a member of this project")
+
+        # The reviewer must be an active member (not a guest) of the project
+        if (
+            attrs.get("reviewer")
+            and not ProjectMember.objects.filter(
+                project_id=self.context.get("project_id"),
+                member_id=attrs["reviewer"].pk,
+                role__gte=15,
+                is_active=True,
+            ).exists()
+        ):
+            raise serializers.ValidationError("Reviewer must be a member of this project")
 
         # The work item that pushed this one aside must be another work item of the workspace
         if attrs.get("held_for"):
@@ -830,6 +845,7 @@ class IssueSerializer(DynamicBaseSerializer):
     link_count = serializers.IntegerField(read_only=True)
     type_id = serializers.UUIDField(read_only=True, allow_null=True)
     lead_id = serializers.UUIDField(read_only=True, allow_null=True)
+    reviewer_id = serializers.UUIDField(read_only=True, allow_null=True)
     held_for_id = serializers.UUIDField(read_only=True, allow_null=True)
 
     class Meta:
@@ -855,6 +871,7 @@ class IssueSerializer(DynamicBaseSerializer):
             "sub_issues_count",
             "type_id",
             "lead_id",
+            "reviewer_id",
             "held_for_id",
             "created_at",
             "updated_at",
@@ -911,6 +928,7 @@ class IssueListDetailSerializer(serializers.Serializer):
             "parent_id": instance.parent_id,
             "type_id": instance.type_id,
             "lead_id": instance.lead_id,
+            "reviewer_id": instance.reviewer_id,
             "held_for_id": instance.held_for_id,
             "created_at": instance.created_at,
             "updated_at": instance.updated_at,

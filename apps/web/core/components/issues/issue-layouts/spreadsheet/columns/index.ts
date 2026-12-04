@@ -6,6 +6,7 @@
 
 export * from "./assignee-column";
 export * from "./lead-column";
+export * from "./reviewer-column";
 export * from "./attachment-column";
 export * from "./created-on-column";
 export * from "./due-date-column";

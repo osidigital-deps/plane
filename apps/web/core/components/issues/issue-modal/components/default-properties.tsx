@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import { observer } from "mobx-react";
-import { Crown } from "lucide-react";
+import { Crown, UserCheck } from "lucide-react";
 import type { Control } from "react-hook-form";
 import { Controller } from "react-hook-form";
 import { ETabIndices, EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
@@ -165,6 +165,33 @@ export const IssueDefaultProperties = observer(function IssueDefaultProperties(p
                 tooltipContent="Lead"
                 showTooltip
                 tabIndex={getIndex("lead_id")}
+              />
+            </div>
+          )}
+        />
+      )}
+      {/* Drafts have no reviewer column either. */}
+      {!isDraft && (
+        <Controller
+          control={control}
+          name="reviewer_id"
+          render={({ field: { value, onChange } }) => (
+            <div className="h-7">
+              <MemberDropdown
+                projectId={projectId ?? undefined}
+                value={value ?? null}
+                onChange={(reviewerId) => {
+                  onChange(reviewerId);
+                  handleFormChange();
+                }}
+                buttonVariant={value ? "transparent-with-text" : "border-with-text"}
+                placeholder="Reviewer"
+                multiple={false}
+                showUserDetails
+                icon={UserCheck}
+                tooltipContent="Reviewer"
+                showTooltip
+                tabIndex={getIndex("reviewer_id")}
               />
             </div>
           )}

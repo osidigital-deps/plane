@@ -31,6 +31,7 @@ class TestIssueGroupByAllowlist:
             "created_by",
             "type_id",
             "lead_id",
+            "reviewer_id",
             "target_date",
             "start_date",
         }

@@ -31,6 +31,7 @@ import {
   IssueArchivedAtActivity,
   IssueInboxActivity,
   IssueLeadActivity,
+  IssueReviewerActivity,
   IssueMovedActivity,
   IssueHeldForActivity,
   IssueActualEndDateActivity,
@@ -68,6 +69,8 @@ export const IssueActivityItem = observer(function IssueActivityItem(props: TIss
       return <IssueAssigneeActivity {...componentDefaultProps} showIssue={false} />;
     case "lead":
       return <IssueLeadActivity {...componentDefaultProps} />;
+    case "reviewer":
+      return <IssueReviewerActivity {...componentDefaultProps} />;
     case "held_for":
       return <IssueHeldForActivity {...componentDefaultProps} />;
     case "project":

@@ -22,6 +22,10 @@ import {
   toDay,
   toggleMany,
   fitColumnsToWidth,
+  groupValues,
+  matchesReviewerFilter,
+  REVIEWING_ME,
+  reviewerIdsOf,
   topGroupBands,
   workingDays,
 } from "./planner-utils";
@@ -367,5 +371,46 @@ describe("fitColumnsToWidth", () => {
   it("never goes below or above the column limits", () => {
     expect(sum(fitColumnsToWidth(widths, keys, 10, "name"))).toBe(3 * 48);
     expect(sum(fitColumnsToWidth(widths, keys, 99999, "name"))).toBe(3 * 640);
+  });
+});
+
+describe("reviewer", () => {
+  it("groups by reviewer, with no reviewer under None", () => {
+    expect(groupValues(issue({ reviewer_id: "rae" }), "reviewer", states)).toEqual(["rae"]);
+    expect(groupValues(issue({ reviewer_id: null }), "reviewer", states)).toEqual(["None"]);
+    expect(groupValues(issue({}), "reviewer", states)).toEqual(["None"]);
+    const rows = buildRows(
+      [issue({ id: "a", reviewer_id: "rae" }), issue({ id: "b" }), issue({ id: "c", reviewer_id: "rae" })],
+      { levels: ["reviewer"], states, collapsed: new Set(), today: TODAY, orderOf: () => 0 }
+    );
+    const groups = rows.flatMap((row) => (row.kind === "group" ? [[row.value, row.rollup.total]] : []));
+    expect(groups).toEqual([
+      ["rae", 2],
+      ["None", 1],
+    ]);
+  });
+
+  it("filters on the signed-in user, someone else, or no one", () => {
+    const mine = issue({ reviewer_id: "me-id" });
+    const theirs = issue({ reviewer_id: "rae" });
+    const nobody = issue({ reviewer_id: null });
+    const keep = (filter: string | null, userId: string | null = "me-id") =>
+      [mine, theirs, nobody].filter((item) => matchesReviewerFilter(item, filter, userId));
+    expect(keep(null)).toEqual([mine, theirs, nobody]);
+    expect(keep(REVIEWING_ME)).toEqual([mine]);
+    expect(keep("rae")).toEqual([theirs]);
+    // signed-in user not known yet: "Reviewing: me" shows nothing rather than everything
+    expect(keep(REVIEWING_ME, null)).toEqual([]);
+  });
+
+  it("lists each reviewer once", () => {
+    expect(
+      reviewerIdsOf([
+        issue({ reviewer_id: "rae" }),
+        issue({ reviewer_id: null }),
+        issue({ reviewer_id: "dee" }),
+        issue({ reviewer_id: "rae" }),
+      ])
+    ).toEqual(["rae", "dee"]);
   });
 });

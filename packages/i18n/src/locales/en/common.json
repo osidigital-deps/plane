@@ -441,6 +441,8 @@
     "guests": "Guests",
     "assignees": "Assignees",
     "assignee": "Assignee",
+    "lead": "Lead",
+    "reviewer": "Reviewer",
     "created_by": "Created by",
     "none": "None",
     "link": "Link",

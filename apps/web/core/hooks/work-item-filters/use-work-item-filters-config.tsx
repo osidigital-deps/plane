@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useMemo } from "react";
-import { AtSign, Briefcase, Crown } from "lucide-react";
+import { AtSign, Briefcase, Crown, UserCheck } from "lucide-react";
 // plane imports
 import { Logo } from "@plane/propel/emoji-icon-picker";
 import {
@@ -38,6 +38,7 @@ import { Avatar } from "@plane/ui";
 import {
   getAssigneeFilterConfig,
   getLeadFilterConfig,
+  getReviewerFilterConfig,
   getCreatedAtFilterConfig,
   getCreatedByFilterConfig,
   getCycleFilterConfig,
@@ -272,6 +273,26 @@ export const useWorkItemFiltersConfig = (props: TUseWorkItemFiltersConfigProps):
     [isFilterEnabled, members, operatorConfigs]
   );
 
+  // reviewer filter config
+  const reviewerFilterConfig = useMemo(
+    () =>
+      getReviewerFilterConfig<TWorkItemFilterProperty>("reviewer_id")({
+        isEnabled: isFilterEnabled("reviewer_id") && members !== undefined,
+        filterIcon: UserCheck,
+        members: members ?? [],
+        getOptionIcon: (memberDetails) => (
+          <Avatar
+            name={memberDetails.display_name}
+            src={getFileURL(memberDetails.avatar_url)}
+            showTooltip={false}
+            size="sm"
+          />
+        ),
+        ...operatorConfigs,
+      }),
+    [isFilterEnabled, members, operatorConfigs]
+  );
+
   // mention filter config
   const mentionFilterConfig = useMemo(
     () =>
@@ -407,6 +428,7 @@ export const useWorkItemFiltersConfig = (props: TUseWorkItemFiltersConfigProps):
       stateFilterConfig,
       stateGroupFilterConfig,
       leadFilterConfig,
+      reviewerFilterConfig,
       assigneeFilterConfig,
       priorityFilterConfig,
       projectFilterConfig,
@@ -432,6 +454,7 @@ export const useWorkItemFiltersConfig = (props: TUseWorkItemFiltersConfigProps):
       module_id: moduleFilterConfig,
       assignee_id: assigneeFilterConfig,
       lead_id: leadFilterConfig,
+      reviewer_id: reviewerFilterConfig,
       mention_id: mentionFilterConfig,
       created_by_id: createdByFilterConfig,
       subscriber_id: subscriberFilterConfig,
