@@ -22,7 +22,7 @@ import { timesheetService } from "@/services/timesheet.service";
 import { addDays, formatHours, mondayOf, todayIso, weekLabel } from "./timesheet-utils";
 import { ITEM_STATUS_STYLE, STATUS_STYLE, TimesheetWeekGrid } from "./week-grid";
 
-type Props = { workspaceSlug: string; projectId: string };
+type Props = { workspaceSlug: string; projectId?: string };
 
 type TShow = "waiting" | "all";
 
@@ -47,8 +47,8 @@ export const TimesheetApprovals = observer(function TimesheetApprovals(props: Pr
   const [viewing, setViewing] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  const { data, mutate } = useSWR(`TIMESHEET_REVIEW_${projectId}_${week}`, () =>
-    timesheetService.getReview(workspaceSlug, projectId, week)
+  const { data, mutate } = useSWR(`TIMESHEET_REVIEW_${workspaceSlug}_${projectId ?? "all"}_${week}`, () =>
+    timesheetService.getReview(workspaceSlug, week, projectId)
   );
 
   const name = (id: string) => getUserDetails(id)?.display_name ?? "Former member";
@@ -75,7 +75,7 @@ export const TimesheetApprovals = observer(function TimesheetApprovals(props: Pr
     }
     setBusy(busyKey);
     try {
-      const result = await timesheetService.review(workspaceSlug, projectId, week, memberId, action, {
+      const result = await timesheetService.review(workspaceSlug, week, memberId, action, {
         issueIds: lines?.map((line) => line.issue.id),
         note,
       });
@@ -215,7 +215,12 @@ export const TimesheetApprovals = observer(function TimesheetApprovals(props: Pr
                         <button
                           type="button"
                           onClick={() =>
-                            setPeekIssue({ workspaceSlug, projectId, issueId: line.issue.id, isArchived: false })
+                            setPeekIssue({
+                              workspaceSlug,
+                              projectId: line.project_id,
+                              issueId: line.issue.id,
+                              isArchived: false,
+                            })
                           }
                           className="flex w-full min-w-0 items-center gap-1.5 text-left hover:underline"
                           title={line.issue.name}
@@ -227,6 +232,13 @@ export const TimesheetApprovals = observer(function TimesheetApprovals(props: Pr
                           <span className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
                             <Layers className="size-3" />
                             <span className="truncate">{line.epic.name}</span>
+                          </span>
+                        )}
+                        {line.activities.some((item) => item.name) && (
+                          <span className="block truncate text-caption-sm-regular text-secondary">
+                            {line.activities
+                              .map((item) => `${item.name ?? "No activity"} ${formatHours(item.minutes, "0")}h`)
+                              .join(" · ")}
                           </span>
                         )}
                         <span className="text-caption-sm-regular text-tertiary">

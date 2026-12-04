@@ -17,7 +17,7 @@ import {
   YourWorkIcon,
 } from "@plane/propel/icons";
 import { cn } from "@plane/utils";
-import { Grid3x3 } from "lucide-react";
+import { Grid3x3, Timer } from "lucide-react";
 
 export const getSidebarNavigationItemIcon = (key: string, className: string = "") => {
   switch (key) {
@@ -43,5 +43,7 @@ export const getSidebarNavigationItemIcon = (key: string, className: string = ""
       return <MultipleStickyIcon className={cn("size-4 flex-shrink-0", className)} />;
     case "workload":
       return <Grid3x3 className={cn("size-4 flex-shrink-0", className)} />;
+    case "timesheets":
+      return <Timer className={cn("size-4 flex-shrink-0", className)} />;
   }
 };

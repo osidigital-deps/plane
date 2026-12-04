@@ -6,38 +6,46 @@
 
 import { useEffect, useState } from "react";
 import { observer } from "mobx-react";
+import { Link } from "react-router";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 import { useUserPermissions } from "@/hooks/store/user";
 // local
+import { TimesheetActivities } from "./timesheet-activities";
 import { TimesheetApprovals } from "./timesheet-approvals";
 import { TimesheetReport } from "./timesheet-report";
 import { mondayOf, todayIso } from "./timesheet-utils";
 import { TimesheetWeekGrid } from "./week-grid";
 
-type TTab = "week" | "reports" | "approvals";
+type TTab = "week" | "reports" | "approvals" | "activities";
 
-type Props = { workspaceSlug: string; projectId: string };
+/** Without a project this is the workspace timesheet; with one, the same views narrowed to that project. */
+type Props = { workspaceSlug: string; projectId?: string };
 
 export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
   const { workspaceSlug, projectId } = props;
   const {
     project: { fetchProjectMembers, getProjectMemberIds },
   } = useMember();
-  const { getProjectRoleByWorkspaceSlugAndProjectId } = useUserPermissions();
-  const isAdmin = (getProjectRoleByWorkspaceSlugAndProjectId(workspaceSlug, projectId) ?? 0) >= 20;
+  const { getProjectRoleByWorkspaceSlugAndProjectId, getWorkspaceRoleByWorkspaceSlug } = useUserPermissions();
+  const isWorkspaceAdmin = (getWorkspaceRoleByWorkspaceSlug(workspaceSlug) ?? 0) >= 20;
+  const isProjectAdmin = projectId
+    ? isWorkspaceAdmin || (getProjectRoleByWorkspaceSlugAndProjectId(workspaceSlug, projectId) ?? 0) >= 20
+    : false;
   const [tab, setTab] = useState<TTab>("week");
   const [week, setWeek] = useState(() => mondayOf(todayIso()));
 
   useEffect(() => {
-    if (!getProjectMemberIds(projectId, false)) void fetchProjectMembers(workspaceSlug, projectId);
+    if (projectId && !getProjectMemberIds(projectId, false)) void fetchProjectMembers(workspaceSlug, projectId);
   }, [workspaceSlug, projectId, getProjectMemberIds, fetchProjectMembers]);
 
+  const seesEveryone = projectId ? isProjectAdmin : isWorkspaceAdmin;
   const tabs: { key: TTab; label: string }[] = [
     { key: "week", label: "My week" },
-    { key: "reports", label: isAdmin ? "Reports" : "My hours" },
+    { key: "reports", label: seesEveryone ? "Reports" : "My hours" },
     // leads approve hours on their work items, so everyone gets the tab
     { key: "approvals", label: "Approvals" },
+    ...(projectId ? [{ key: "activities" as const, label: "Activities" }] : []),
   ];
 
   return (
@@ -59,12 +67,28 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
             {item.label}
           </button>
         ))}
+        {projectId && (
+          <Link
+            to={`/${workspaceSlug}/timesheets/`}
+            className="ml-auto pb-1 text-caption-md-medium text-accent-primary hover:underline"
+          >
+            Whole timesheet, every project →
+          </Link>
+        )}
       </div>
+      {projectId && tab === "week" && (
+        <p className="-mt-2 text-caption-sm-regular text-tertiary">
+          Only this project's work items are shown. You submit one week for the whole workspace.
+        </p>
+      )}
       {tab === "week" && (
         <TimesheetWeekGrid workspaceSlug={workspaceSlug} projectId={projectId} week={week} onWeekChange={setWeek} />
       )}
       {tab === "reports" && <TimesheetReport workspaceSlug={workspaceSlug} projectId={projectId} />}
       {tab === "approvals" && <TimesheetApprovals workspaceSlug={workspaceSlug} projectId={projectId} />}
+      {tab === "activities" && projectId && (
+        <TimesheetActivities workspaceSlug={workspaceSlug} projectId={projectId} isAdmin={isProjectAdmin} />
+      )}
     </div>
   );
 });

@@ -10,12 +10,19 @@ import useSWR from "swr";
 import { ChevronLeft, ChevronRight, Layers, Plus } from "lucide-react";
 import { Button } from "@plane/propel/button";
 import { TOAST_TYPE, setToast } from "@plane/propel/toast";
-import { CustomSearchSelect } from "@plane/ui";
+import { CustomSearchSelect, CustomSelect } from "@plane/ui";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
 // services
-import type { TItemStatus, TTimesheetStatus, TWeek, TWeekRow, TWorkItemRef } from "@/services/timesheet.service";
+import type {
+  TActivityOption,
+  TItemStatus,
+  TTimesheetStatus,
+  TWeek,
+  TWeekRow,
+  TWorkItemRef,
+} from "@/services/timesheet.service";
 import { timesheetService } from "@/services/timesheet.service";
 // local
 import {
@@ -44,13 +51,16 @@ export const ITEM_STATUS_STYLE: Record<TItemStatus, { label: string; className: 
   rejected: { label: "Sent back", className: STATUS_STYLE.rejected.className },
 };
 
-const cellKey = (issueId: string, day: string) => `${issueId}|${day}`;
+/** A row is one work item and one activity (none when its project has no activities). */
+const rowKey = (row: { id: string; activity_id: string | null }) => `${row.id}|${row.activity_id ?? ""}`;
+const cellKey = (row: { id: string; activity_id: string | null }, day: string) => `${rowKey(row)}|${day}`;
 
 const errorMessage = (error: unknown, fallback: string) => (error as { error?: string } | undefined)?.error ?? fallback;
 
 type Props = {
   workspaceSlug: string;
-  projectId: string;
+  /** only this project's work items (the project's Timesheets page); the week itself spans the workspace */
+  projectId?: string;
   /** whose week; defaults to the viewer. Someone else's week is read-only. */
   memberId?: string;
   week: string;
@@ -58,6 +68,9 @@ type Props = {
 };
 
 type TRow = TWorkItemRef & {
+  project_id: string;
+  activity_id: string | null;
+  activity_name: string | null;
   epic: TWorkItemRef | null;
   entries: TWeek["rows"][number]["entries"];
   minutes: number;
@@ -69,9 +82,9 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
   const { workspaceSlug, projectId, memberId, week, onWeekChange } = props;
   const { getUserDetails } = useMember();
   const { setPeekIssue } = useIssueDetail();
-  const key = `TIMESHEET_WEEK_${projectId}_${week}_${memberId ?? "me"}`;
+  const key = `TIMESHEET_WEEK_${workspaceSlug}_${projectId ?? "all"}_${week}_${memberId ?? "me"}`;
   const { data, mutate, isLoading } = useSWR(key, () =>
-    timesheetService.getWeek(workspaceSlug, projectId, week, memberId)
+    timesheetService.getWeek(workspaceSlug, week, { memberId, projectId })
   );
   // work items added to the grid this session that have no hours yet
   const [added, setAdded] = useState<TRow[]>([]);
@@ -85,12 +98,15 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
   const readOnly = !!memberId || !data || data.status === "submitted" || data.status === "approved";
   const rows: TRow[] = useMemo(() => {
     const logged = data?.rows ?? [];
-    const ids = new Set(logged.map((row) => row.id));
-    return [...logged, ...added.filter((row) => !ids.has(row.id))];
+    const keys = new Set(logged.map(rowKey));
+    return [...logged, ...added.filter((row) => !keys.has(rowKey(row)))];
   }, [data, added]);
+  const activitiesOf = (projectOfRow: string): TActivityOption[] => data?.activities?.[projectOfRow] ?? [];
+  /** a row still waiting for its activity can't take hours yet */
+  const needsActivity = (row: TRow) => !row.activity_id && activitiesOf(row.project_id).length > 0;
 
   const saveCell = async (row: TRow, day: string) => {
-    const draftKey = cellKey(row.id, day);
+    const draftKey = cellKey(row, day);
     const raw = drafts[draftKey];
     if (raw === undefined) return;
     const minutes = parseDuration(raw);
@@ -108,9 +124,12 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
       return;
     }
     try {
-      const next = await timesheetService.saveEntries(workspaceSlug, projectId, week, [
-        { issue_id: row.id, day, minutes },
-      ]);
+      const next = await timesheetService.saveEntries(
+        workspaceSlug,
+        week,
+        [{ issue_id: row.id, activity_id: row.activity_id, day, minutes }],
+        projectId
+      );
       await mutate(next, { revalidate: false });
       setDrafts(({ [draftKey]: _, ...rest }) => rest);
     } catch (error) {
@@ -121,7 +140,7 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
   const changeStatus = async (action: "submit" | "withdraw") => {
     setBusy(true);
     try {
-      const result = await timesheetService.setWeekStatus(workspaceSlug, projectId, week, action);
+      const result = await timesheetService.setWeekStatus(workspaceSlug, week, action);
       await mutate();
       setToast({
         type: TOAST_TYPE.SUCCESS,
@@ -139,7 +158,14 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
     }
   };
 
-  const candidates = (data?.candidates ?? []).filter((item) => !rows.some((row) => row.id === item.id));
+  // an item can come back for another activity; without activities it has one row
+  const candidates = (data?.candidates ?? []).filter(
+    (item) => activitiesOf(item.project_id).length > 0 || !rows.some((row) => row.id === item.id)
+  );
+  const setRowActivity = (row: TRow, activity: TActivityOption) =>
+    setAdded((current) =>
+      current.map((item) => (item === row ? { ...item, activity_id: activity.id, activity_name: activity.name } : item))
+    );
   const options = candidates.map((item) => ({
     value: item.id,
     query: `${item.identifier} ${item.name} ${item.epic?.name ?? ""}`,
@@ -258,26 +284,55 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
               </tr>
             )}
             {rows.map((row) => (
-              <tr key={row.id} className="border-t border-subtle">
+              <tr key={rowKey(row)} className="border-t border-subtle">
                 <td className="max-w-[320px] px-3 py-1.5">
                   <button
                     type="button"
-                    onClick={() => setPeekIssue({ workspaceSlug, projectId, issueId: row.id, isArchived: false })}
+                    onClick={() =>
+                      setPeekIssue({ workspaceSlug, projectId: row.project_id, issueId: row.id, isArchived: false })
+                    }
                     className="flex w-full min-w-0 items-center gap-1.5 text-left hover:underline"
                     title={row.name}
                   >
                     <span className="flex-shrink-0 text-tertiary">{row.identifier}</span>
                     <span className="truncate text-primary">{row.name}</span>
                   </button>
-                  {row.epic && (
-                    <span className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                      <Layers className="size-3" />
-                      <span className="truncate">{row.epic.name}</span>
-                    </span>
-                  )}
+                  <div className="flex min-w-0 items-center gap-2 text-caption-sm-regular text-tertiary">
+                    {row.activity_name && !needsActivity(row) && (
+                      <span className="flex-shrink-0 rounded-sm bg-layer-2 px-1 py-px text-secondary">
+                        {row.activity_name}
+                      </span>
+                    )}
+                    {!readOnly && !row.activity_id && activitiesOf(row.project_id).length > 0 && (
+                      <CustomSelect
+                        value={null}
+                        onChange={(id: string) => {
+                          const activity = activitiesOf(row.project_id).find((item) => item.id === id);
+                          if (activity) setRowActivity(row, activity);
+                        }}
+                        label={<span className="text-accent-primary">Pick an activity</span>}
+                        buttonClassName="border-none px-0 py-0"
+                        maxHeight="md"
+                      >
+                        {activitiesOf(row.project_id)
+                          .filter((item) => !rows.some((other) => other.id === row.id && other.activity_id === item.id))
+                          .map((item) => (
+                            <CustomSelect.Option key={item.id} value={item.id}>
+                              {item.name}
+                            </CustomSelect.Option>
+                          ))}
+                      </CustomSelect>
+                    )}
+                    {row.epic && (
+                      <span className="flex min-w-0 items-center gap-1">
+                        <Layers className="size-3 flex-shrink-0" />
+                        <span className="truncate">{row.epic.name}</span>
+                      </span>
+                    )}
+                  </div>
                 </td>
                 {days.map((day) => {
-                  const k = cellKey(row.id, day);
+                  const k = cellKey(row, day);
                   const entry = row.entries[day];
                   const value = drafts[k] ?? formatHours(entry?.minutes);
                   const invalid = drafts[k] !== undefined && parseDuration(drafts[k]) === null;
@@ -287,9 +342,9 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
                         aria-label={`Hours on ${row.identifier} for ${dayLabel(day)}`}
                         inputMode="decimal"
                         value={value}
-                        disabled={readOnly}
-                        title={entry?.note || undefined}
-                        placeholder={readOnly ? "" : "–"}
+                        disabled={readOnly || needsActivity(row)}
+                        title={needsActivity(row) ? "Pick an activity first" : entry?.note || undefined}
+                        placeholder={readOnly || needsActivity(row) ? "" : "–"}
                         onChange={(event) => setDrafts((current) => ({ ...current, [k]: event.target.value }))}
                         onBlur={() => void saveCell(row, day)}
                         onKeyDown={(event) => {
@@ -342,7 +397,11 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
                     value={null}
                     onChange={(value: string) => {
                       const item = candidates.find((candidate) => candidate.id === value);
-                      if (item) setAdded((current) => [...current, { ...item, entries: {}, minutes: 0 }]);
+                      if (item)
+                        setAdded((current) => [
+                          ...current,
+                          { ...item, activity_id: null, activity_name: null, entries: {}, minutes: 0 },
+                        ]);
                     }}
                     options={options}
                     label={

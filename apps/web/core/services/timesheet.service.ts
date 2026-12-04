@@ -10,7 +10,12 @@ import { APIService } from "@/services/api.service";
 
 export type TTimesheetStatus = "draft" | "submitted" | "approved" | "rejected";
 
-export type TWorkItemRef = { id: string; identifier: string; name: string };
+export type TWorkItemRef = { id: string; identifier: string; name: string; project_id?: string };
+
+/** What part of the work the hours went to (Discovery, Proposal, POC …); set per project. */
+export type TActivityOption = { id: string; name: string };
+
+export type TActivity = TActivityOption & { sort_order: number; is_active: boolean; in_use: boolean };
 
 export type TItemStatus = "submitted" | "approved" | "rejected";
 
@@ -25,6 +30,9 @@ export type TItemApproval = {
 export type TDayEntries = Record<string, { minutes: number; note: string }>;
 
 export type TWeekRow = TWorkItemRef & {
+  project_id: string;
+  activity_id: string | null;
+  activity_name: string | null;
   epic: TWorkItemRef | null;
   state_group: string | null;
   entries: TDayEntries;
@@ -45,20 +53,30 @@ export type TWeek = {
   reviewed_at: string | null;
   review_note: string;
   rows: TWeekRow[];
-  candidates: (TWorkItemRef & { epic: TWorkItemRef | null; mine: boolean })[];
+  candidates: (TWorkItemRef & { project_id: string; epic: TWorkItemRef | null; mine: boolean })[];
+  /** project id -> the activities to pick from; a project without any needs none */
+  activities: Record<string, TActivityOption[]>;
   day_totals: Record<string, number>;
   total_minutes: number;
   can_review: boolean;
 };
 
-export type TWeekEntry = { issue_id: string; day: string; minutes: number; note?: string };
+export type TWeekEntry = {
+  issue_id: string;
+  activity_id?: string | null;
+  day: string;
+  minutes: number;
+  note?: string;
+};
 
 export type TReviewItem = TItemApproval & {
   member_id: string;
   issue: TWorkItemRef;
+  project_id: string;
   epic: TWorkItemRef | null;
   minutes: number;
   entries: TDayEntries;
+  activities: { name: string | null; minutes: number }[];
   approvers: string[];
 };
 
@@ -105,6 +123,8 @@ export type TTimesheetReport = {
   by_epic: { epic: TWorkItemRef | null; hours: number; people: number; work_items: number }[];
   by_week: { week_start: string; hours: number; by_member: Record<string, number> }[];
   by_day: { day: string; hours: number }[];
+  by_activity: { activity: string | null; hours: number; people: number }[];
+  by_project: { project_id: string; hours: number }[];
   by_work_item: (TWorkItemRef & {
     epic_id: string | null;
     state_group: string | null;
@@ -118,7 +138,9 @@ export type TWorkLogs = {
   sub_item_minutes: number;
   total_minutes: number;
   by_member: { member_id: string; minutes: number }[];
-  logs: { id: string; member_id: string; day: string; minutes: number; note: string }[];
+  by_activity: { activity: string | null; minutes: number }[];
+  activities: TActivityOption[];
+  logs: { id: string; member_id: string; day: string; minutes: number; note: string; activity: string | null }[];
 };
 
 const unwrap = <T>(promise: Promise<{ data?: T } | undefined>): Promise<T> =>
@@ -128,51 +150,63 @@ const unwrap = <T>(promise: Promise<{ data?: T } | undefined>): Promise<T> =>
       throw error?.response?.data;
     });
 
-/** Timesheets: hours against work items, weekly submit and approve, and the reports. */
+/** Narrow a workspace timesheet call to one project (the project's Timesheets page). */
+const scoped = (projectId?: string) => (projectId ? { project: projectId } : {});
+
+/**
+ * Timesheets: one week per person per workspace, with hours against work items from every project they are in,
+ * weekly submit and per-item approval, the reports, and each project's activities.
+ */
 export class TimesheetService extends APIService {
   constructor() {
     super(API_BASE_URL);
+  }
+
+  private ws(workspaceSlug: string) {
+    return `/api/workspaces/${workspaceSlug}/timesheets`;
   }
 
   private base(workspaceSlug: string, projectId: string) {
     return `/api/workspaces/${workspaceSlug}/projects/${projectId}`;
   }
 
-  getWeek(workspaceSlug: string, projectId: string, week: string, memberId?: string): Promise<TWeek> {
+  getWeek(
+    workspaceSlug: string,
+    week: string,
+    options: { memberId?: string; projectId?: string } = {}
+  ): Promise<TWeek> {
     return unwrap(
-      this.get(`${this.base(workspaceSlug, projectId)}/timesheets/week/`, {
-        params: { week, ...(memberId ? { member: memberId } : {}) },
+      this.get(`${this.ws(workspaceSlug)}/week/`, {
+        params: { week, ...(options.memberId ? { member: options.memberId } : {}), ...scoped(options.projectId) },
       })
     );
   }
 
-  saveEntries(workspaceSlug: string, projectId: string, week: string, entries: TWeekEntry[]): Promise<TWeek> {
-    return unwrap(this.put(`${this.base(workspaceSlug, projectId)}/timesheets/week/`, { week, entries }));
+  saveEntries(workspaceSlug: string, week: string, entries: TWeekEntry[], projectId?: string): Promise<TWeek> {
+    return unwrap(this.put(`${this.ws(workspaceSlug)}/week/`, { week, entries, ...scoped(projectId) }));
   }
 
   setWeekStatus(
     workspaceSlug: string,
-    projectId: string,
     week: string,
     action: "submit" | "withdraw"
   ): Promise<{ status: TTimesheetStatus }> {
-    return unwrap(this.post(`${this.base(workspaceSlug, projectId)}/timesheets/week/submit/`, { week, action }));
+    return unwrap(this.post(`${this.ws(workspaceSlug)}/week/submit/`, { week, action }));
   }
 
-  getReview(workspaceSlug: string, projectId: string, week: string): Promise<TReview> {
-    return unwrap(this.get(`${this.base(workspaceSlug, projectId)}/timesheets/review/`, { params: { week } }));
+  getReview(workspaceSlug: string, week: string, projectId?: string): Promise<TReview> {
+    return unwrap(this.get(`${this.ws(workspaceSlug)}/review/`, { params: { week, ...scoped(projectId) } }));
   }
 
   review(
     workspaceSlug: string,
-    projectId: string,
     week: string,
     memberId: string,
     action: "approve" | "reject",
     options: { issueIds?: string[]; note?: string } = {}
   ): Promise<TReviewPerson & { reviewed: number }> {
     return unwrap(
-      this.post(`${this.base(workspaceSlug, projectId)}/timesheets/review/`, {
+      this.post(`${this.ws(workspaceSlug)}/review/`, {
         week,
         member_id: memberId,
         action,
@@ -182,12 +216,37 @@ export class TimesheetService extends APIService {
     );
   }
 
-  getReport(workspaceSlug: string, projectId: string, from: string, to: string, memberId?: string) {
+  getReport(workspaceSlug: string, from: string, to: string, options: { memberId?: string; projectId?: string } = {}) {
     return unwrap<TTimesheetReport>(
-      this.get(`${this.base(workspaceSlug, projectId)}/timesheets/report/`, {
-        params: { from, to, ...(memberId ? { member: memberId } : {}) },
+      this.get(`${this.ws(workspaceSlug)}/report/`, {
+        params: { from, to, ...(options.memberId ? { member: options.memberId } : {}), ...scoped(options.projectId) },
       })
     );
+  }
+
+  getActivities(workspaceSlug: string, projectId: string): Promise<TActivity[]> {
+    return unwrap(this.get(`${this.base(workspaceSlug, projectId)}/timesheets/activities/`));
+  }
+
+  addActivities(
+    workspaceSlug: string,
+    projectId: string,
+    data: { name: string } | { preset: "presales" }
+  ): Promise<TActivity[]> {
+    return unwrap(this.post(`${this.base(workspaceSlug, projectId)}/timesheets/activities/`, data));
+  }
+
+  updateActivity(
+    workspaceSlug: string,
+    projectId: string,
+    activityId: string,
+    data: Partial<Pick<TActivity, "name" | "sort_order" | "is_active">>
+  ): Promise<TActivity[]> {
+    return unwrap(this.patch(`${this.base(workspaceSlug, projectId)}/timesheets/activities/${activityId}/`, data));
+  }
+
+  removeActivity(workspaceSlug: string, projectId: string, activityId: string): Promise<TActivity[]> {
+    return unwrap(this.delete(`${this.base(workspaceSlug, projectId)}/timesheets/activities/${activityId}/`));
   }
 
   getWorkLogs(workspaceSlug: string, projectId: string, issueId: string): Promise<TWorkLogs> {
@@ -198,7 +257,7 @@ export class TimesheetService extends APIService {
     workspaceSlug: string,
     projectId: string,
     issueId: string,
-    data: { day: string; minutes: number; note?: string }
+    data: { day: string; minutes: number; note?: string; activity_id?: string | null }
   ): Promise<TWorkLogs> {
     return unwrap(this.post(`${this.base(workspaceSlug, projectId)}/issues/${issueId}/work-logs/`, data));
   }

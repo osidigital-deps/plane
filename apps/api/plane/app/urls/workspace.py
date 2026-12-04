@@ -37,6 +37,10 @@ from plane.app.views import (
     WorkspaceStickyViewSet,
     WorkspaceUserPreferenceViewSet,
     WorkloadEndpoint,
+    TimesheetReportEndpoint,
+    TimesheetReviewEndpoint,
+    TimesheetSubmitEndpoint,
+    TimesheetWeekEndpoint,
 )
 
 
@@ -262,5 +266,26 @@ urlpatterns = [
         "workspaces/<str:slug>/workload/",
         WorkloadEndpoint.as_view(),
         name="workspace-workload",
+    ),
+    # timesheets (fork): one week per person per workspace
+    path(
+        "workspaces/<str:slug>/timesheets/week/",
+        TimesheetWeekEndpoint.as_view(),
+        name="workspace-timesheet-week",
+    ),
+    path(
+        "workspaces/<str:slug>/timesheets/week/submit/",
+        TimesheetSubmitEndpoint.as_view(),
+        name="workspace-timesheet-submit",
+    ),
+    path(
+        "workspaces/<str:slug>/timesheets/review/",
+        TimesheetReviewEndpoint.as_view(),
+        name="workspace-timesheet-review",
+    ),
+    path(
+        "workspaces/<str:slug>/timesheets/report/",
+        TimesheetReportEndpoint.as_view(),
+        name="workspace-timesheet-report",
     ),
 ]

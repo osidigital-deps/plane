@@ -17,6 +17,7 @@ from plane.db.models import (
     Project,
     ProjectMember,
     State,
+    TimesheetActivity,
     TimesheetItemApproval,
     TimesheetWeek,
     User,
@@ -62,13 +63,17 @@ def _base(slug, project_id):
     return f"/api/workspaces/{slug}/projects/{project_id}"
 
 
+def _ws(slug):
+    return f"/api/workspaces/{slug}"
+
+
 def _issue(project, state, name="item", **extra):
     return Issue.objects.create(name=name, project=project, workspace=project.workspace, state=state, **extra)
 
 
 def _put(client, slug, project_id, entries, week=MONDAY):
     return client.put(
-        f"{_base(slug, project_id)}/timesheets/week/",
+        f"{_ws(slug)}/timesheets/week/",
         {"week": week.isoformat(), "entries": entries},
         format="json",
     )
@@ -95,9 +100,8 @@ class TestWeek:
         (row,) = body["rows"]
         assert row["name"] == "Copy" and row["epic"]["name"] == "Campaign agent"
         assert row["entries"]["2026-12-01"] == {"minutes": 120, "note": "drafts"}
-        # the epic is a candidate, the logged item is not offered twice
-        assert str(epic.id) in {c["id"] for c in body["candidates"]}
-        assert str(task.id) not in {c["id"] for c in body["candidates"]}
+        # open items stay pickable (a second activity on the same item is its own row)
+        assert {str(epic.id), str(task.id)} <= {c["id"] for c in body["candidates"]}
 
         # setting a cell replaces it; 0 clears it
         _put(
@@ -129,7 +133,7 @@ class TestWeek:
 
     @pytest.mark.django_db
     def test_members_cannot_read_others(self, teammate_client, session_client, workspace, project, create_user):
-        url = f"{_base(workspace.slug, project.id)}/timesheets/week/?week=2026-11-30&member={create_user.id}"
+        url = f"{_ws(workspace.slug)}/timesheets/week/?week=2026-11-30&member={create_user.id}"
         assert teammate_client.get(url).status_code == 403
         assert session_client.get(url).status_code == 200
 
@@ -142,7 +146,7 @@ class TestSubmitAndReview:
     ):
         task = _issue(project, states["todo"])
         base = _base(workspace.slug, project.id)
-        submit = f"{base}/timesheets/week/submit/"
+        submit = f"{_ws(workspace.slug)}/timesheets/week/submit/"
         assert teammate_client.post(submit, {"week": "2026-11-30"}, format="json").status_code == 400  # nothing logged
 
         logged = _put(
@@ -168,10 +172,10 @@ class TestSubmitAndReview:
         assert log_on_item.status_code == 409
 
         # the admin sees it waiting and sends it back with a note
-        people = session_client.get(f"{base}/timesheets/review/?week=2026-11-30").json()["people"]
+        people = session_client.get(f"{_ws(workspace.slug)}/timesheets/review/?week=2026-11-30").json()["people"]
         mine = next(p for p in people if p["member_id"] == str(teammate.id))
         assert (mine["status"], mine["hours"]) == ("submitted", 4.0)
-        review = f"{base}/timesheets/review/"
+        review = f"{_ws(workspace.slug)}/timesheets/review/"
         sent_back = session_client.post(
             review,
             {"week": "2026-11-30", "member_id": str(teammate.id), "action": "reject", "note": "split it"},
@@ -199,7 +203,7 @@ class TestSubmitAndReview:
 
     @pytest.mark.django_db
     def test_members_without_lines_see_nothing_to_review(self, teammate_client, workspace, project):
-        url = f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-11-30"
+        url = f"{_ws(workspace.slug)}/timesheets/review/?week=2026-11-30"
         body = teammate_client.get(url).json()
         assert (body["is_admin"], body["items"], body["people"]) == (False, [], [])
 
@@ -250,15 +254,13 @@ class TestItemApprovals:
             [{"issue_id": str(item.id), "day": "2026-12-01", "minutes": minutes} for item in items],
         )
         assert response.status_code == 200, response.content
-        submitted = client.post(
-            f"{_base(workspace.slug, project.id)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json"
-        )
+        submitted = client.post(f"{_ws(workspace.slug)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json")
         assert submitted.status_code == 200, submitted.content
         return submitted.json()
 
     def _review(self, client, workspace, project, member, items, action="approve", note=""):
         return client.post(
-            f"{_base(workspace.slug, project.id)}/timesheets/review/",
+            f"{_ws(workspace.slug)}/timesheets/review/",
             {
                 "week": "2026-11-30",
                 "member_id": str(member.id),
@@ -283,17 +285,13 @@ class TestItemApprovals:
         assert week["status"] == "submitted"
 
         # each lead sees only the line they can approve, with its hours per day
-        lead_view = (
-            _client(setup["lead"]).get(f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-11-30").json()
-        )
+        lead_view = _client(setup["lead"]).get(f"{_ws(workspace.slug)}/timesheets/review/?week=2026-11-30").json()
         (line,) = lead_view["items"]
         assert line["issue"]["name"] == "Led item" and line["minutes"] == 60 and line["status"] == "submitted"
         assert line["entries"]["2026-12-01"]["minutes"] == 60
         assert line["approvers"] == [str(setup["lead"].id)]
         assert (
-            _client(setup["outsider"])
-            .get(f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-11-30")
-            .json()["items"]
+            _client(setup["outsider"]).get(f"{_ws(workspace.slug)}/timesheets/review/?week=2026-11-30").json()["items"]
             == []
         )
 
@@ -309,7 +307,7 @@ class TestItemApprovals:
         second = self._review(_client(setup["module_lead"]), workspace, project, teammate, [setup["in_module"]])
         assert second.json()["status"] == "approved"
 
-        grid = teammate_client.get(f"{_base(workspace.slug, project.id)}/timesheets/week/?week=2026-11-30").json()
+        grid = teammate_client.get(f"{_ws(workspace.slug)}/timesheets/week/?week=2026-11-30").json()
         assert grid["status"] == "approved"
         assert {row["name"]: row["approval"]["status"] for row in grid["rows"]} == {
             "Led item": "approved",
@@ -344,15 +342,13 @@ class TestItemApprovals:
             [{"issue_id": str(setup["in_module"].id), "day": "2026-12-01", "minutes": 30}],
         )
         assert fixed.status_code == 200
-        teammate_client.post(
-            f"{_base(workspace.slug, project.id)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json"
-        )
+        teammate_client.post(f"{_ws(workspace.slug)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json")
         statuses = dict(TimesheetItemApproval.objects.values_list("issue__name", "status"))
         assert statuses == {"Led item": "approved", "Module item": "submitted"}
 
         # changing an approved line's hours puts it up for approval again
         teammate_client.post(
-            f"{_base(workspace.slug, project.id)}/timesheets/week/submit/",
+            f"{_ws(workspace.slug)}/timesheets/week/submit/",
             {"week": "2026-11-30", "action": "withdraw"},
             format="json",
         )
@@ -362,9 +358,7 @@ class TestItemApprovals:
             project.id,
             [{"issue_id": str(setup["led"].id), "day": "2026-12-02", "minutes": 15}],
         )
-        teammate_client.post(
-            f"{_base(workspace.slug, project.id)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json"
-        )
+        teammate_client.post(f"{_ws(workspace.slug)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json")
         assert TimesheetItemApproval.objects.get(issue=setup["led"]).status == "submitted"
 
     @pytest.mark.django_db
@@ -373,13 +367,11 @@ class TestItemApprovals:
         self._log_and_submit(_client(teammate), workspace, project, [setup["unled"], own])
         # the submitter can't approve their own hours; nobody else leads these, so admins do
         assert self._review(_client(teammate), workspace, project, teammate, [own]).status_code == 403
-        admin_view = session_client.get(
-            f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-11-30"
-        ).json()
+        admin_view = session_client.get(f"{_ws(workspace.slug)}/timesheets/review/?week=2026-11-30").json()
         assert admin_view["is_admin"] and {line["approvers"] == [] for line in admin_view["items"]} == {True}
         # an admin approves everything waiting in one go
         response = session_client.post(
-            f"{_base(workspace.slug, project.id)}/timesheets/review/",
+            f"{_ws(workspace.slug)}/timesheets/review/",
             {"week": "2026-11-30", "member_id": str(teammate.id), "action": "approve"},
             format="json",
         )
@@ -388,18 +380,16 @@ class TestItemApprovals:
     @pytest.mark.django_db
     def test_lines_waiting_in_other_weeks_are_counted(self, teammate_client, workspace, project, teammate, setup):
         self._log_and_submit(teammate_client, workspace, project, [setup["led"]])
-        body = (
-            _client(setup["lead"]).get(f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-12-07").json()
-        )
+        body = _client(setup["lead"]).get(f"{_ws(workspace.slug)}/timesheets/review/?week=2026-12-07").json()
         assert body["items"] == [] and body["waiting_elsewhere"] == [{"week_start": "2026-11-30", "items": 1}]
 
     @pytest.mark.django_db
     def test_report_counts_hours_per_line(self, session_client, teammate_client, workspace, project, teammate, setup):
         self._log_and_submit(teammate_client, workspace, project, [setup["led"], setup["in_module"]], minutes=120)
         self._review(_client(setup["lead"]), workspace, project, teammate, [setup["led"]])
-        totals = session_client.get(
-            f"{_base(workspace.slug, project.id)}/timesheets/report/?from=2026-11-30&to=2026-12-06"
-        ).json()["totals"]
+        totals = session_client.get(f"{_ws(workspace.slug)}/timesheets/report/?from=2026-11-30&to=2026-12-06").json()[
+            "totals"
+        ]
         assert (totals["approved_hours"], totals["submitted_hours"], totals["draft_hours"]) == (2.0, 2.0, 0.0)
 
 
@@ -420,11 +410,9 @@ class TestReport:
             (loose, create_user, date(2026, 12, 9), 30),
         ):
             IssueWorkLog.objects.create(project=project, issue=issue, member=member, day=day, minutes=minutes)
-        TimesheetWeek.objects.create(project=project, member=teammate, week_start=MONDAY, status="approved")
+        TimesheetWeek.objects.create(workspace=workspace, member=teammate, week_start=MONDAY, status="approved")
 
-        body = session_client.get(
-            f"{_base(workspace.slug, project.id)}/timesheets/report/?from=2026-11-30&to=2026-12-13"
-        ).json()
+        body = session_client.get(f"{_ws(workspace.slug)}/timesheets/report/?from=2026-11-30&to=2026-12-13").json()
         assert body["totals"]["hours"] == 8.5 and body["totals"]["approved_hours"] == 5.0
         assert body["totals"]["epics"] == 1
         by_epic = {(row["epic"] or {}).get("name"): row["hours"] for row in body["by_epic"]}
@@ -436,9 +424,7 @@ class TestReport:
         assert len(body["by_day"]) == 14
 
         # a member sees only their own hours
-        own = teammate_client.get(
-            f"{_base(workspace.slug, project.id)}/timesheets/report/?from=2026-11-30&to=2026-12-13"
-        ).json()
+        own = teammate_client.get(f"{_ws(workspace.slug)}/timesheets/report/?from=2026-11-30&to=2026-12-13").json()
         assert own["scope"] == "member" and own["totals"]["hours"] == 6.0
 
     @pytest.mark.django_db
@@ -475,3 +461,164 @@ class TestReport:
         )
         assert response.status_code == 200, response.content
         assert IssueWorkLog.objects.get(issue=task).project_id == target.id
+
+
+def _project(workspace, identifier, admins=(), members=()):
+    project = Project.objects.create(name=identifier.title(), identifier=identifier, workspace=workspace)
+    for user in admins:
+        ProjectMember.objects.create(workspace=workspace, project=project, member=user, role=20, is_active=True)
+    for user in members:
+        ProjectMember.objects.create(workspace=workspace, project=project, member=user, role=15, is_active=True)
+    todo = State.objects.create(name="Todo", project=project, workspace=workspace, group="unstarted")
+    return project, todo
+
+
+@pytest.mark.contract
+class TestWorkspaceWeek:
+    """One week per person per workspace, with work items from every project they belong to."""
+
+    @pytest.mark.django_db
+    def test_one_week_across_projects(self, teammate_client, workspace, project, states, teammate, create_user):
+        other_admin = User.objects.create_user(email="pm@example.com", username="pm")
+        WorkspaceMember.objects.create(workspace=workspace, member=other_admin, role=15)
+        other, other_todo = _project(workspace, "PRE", admins=[other_admin], members=[teammate])
+        hidden, hidden_todo = _project(workspace, "HID", admins=[create_user])
+        here = _issue(project, states["todo"], name="Build")
+        there = _issue(other, other_todo, name="Proposal")
+        _issue(hidden, hidden_todo, name="Not mine")
+
+        week = teammate_client.get(f"{_ws(workspace.slug)}/timesheets/week/?week=2026-11-30").json()
+        assert {c["name"] for c in week["candidates"]} == {"Build", "Proposal"}
+
+        response = _put(
+            teammate_client,
+            workspace.slug,
+            None,
+            [
+                {"issue_id": str(here.id), "day": "2026-12-01", "minutes": 120},
+                {"issue_id": str(there.id), "day": "2026-12-01", "minutes": 60},
+            ],
+        )
+        assert response.status_code == 200, response.content
+        assert {row["project_id"] for row in response.json()["rows"]} == {str(project.id), str(other.id)}
+        # a project the person is not in is off limits
+        blocked = _put(
+            teammate_client,
+            workspace.slug,
+            None,
+            [{"issue_id": str(Issue.objects.get(name="Not mine").id), "day": "2026-12-01", "minutes": 30}],
+        )
+        assert blocked.status_code == 400
+
+        submitted = teammate_client.post(
+            f"{_ws(workspace.slug)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json"
+        )
+        assert submitted.json()["status"] == "submitted"
+        assert TimesheetWeek.objects.filter(member=teammate).count() == 1
+
+        # the other project's admin sees and approves only that project's line
+        pm = _client(other_admin)
+        lines = pm.get(f"{_ws(workspace.slug)}/timesheets/review/?week=2026-11-30").json()["items"]
+        assert [line["issue"]["name"] for line in lines] == ["Proposal"]
+        approved = pm.post(
+            f"{_ws(workspace.slug)}/timesheets/review/",
+            {"week": "2026-11-30", "member_id": str(teammate.id), "action": "approve"},
+            format="json",
+        )
+        assert approved.json()["reviewed"] == 1 and approved.json()["status"] == "submitted"
+
+        # their report covers the project they run; the person sees their own hours everywhere
+        report = pm.get(f"{_ws(workspace.slug)}/timesheets/report/?from=2026-11-30&to=2026-12-06").json()
+        assert report["scope"] == "project" and report["totals"]["hours"] == 1.0
+        own = teammate_client.get(f"{_ws(workspace.slug)}/timesheets/report/?from=2026-11-30&to=2026-12-06").json()
+        assert own["scope"] == "member" and own["totals"]["hours"] == 3.0
+        scoped = teammate_client.get(
+            f"{_ws(workspace.slug)}/timesheets/report/?from=2026-11-30&to=2026-12-06&project={other.id}"
+        ).json()
+        assert scoped["totals"]["hours"] == 1.0
+        everything = (
+            _client(create_user).get(f"{_ws(workspace.slug)}/timesheets/report/?from=2026-11-30&to=2026-12-06").json()
+        )
+        assert everything["totals"]["hours"] == 3.0
+        assert {row["project_id"]: row["hours"] for row in everything["by_project"]} == {
+            str(project.id): 2.0,
+            str(other.id): 1.0,
+        }
+
+    @pytest.mark.django_db
+    def test_project_admin_hours_are_approved_on_submit(self, workspace, teammate):
+        mine, todo = _project(workspace, "OWN", admins=[teammate])
+        task = _issue(mine, todo)
+        client = _client(teammate)
+        _put(client, workspace.slug, None, [{"issue_id": str(task.id), "day": "2026-12-01", "minutes": 60}])
+        body = client.post(f"{_ws(workspace.slug)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json")
+        assert body.json()["status"] == "approved"
+
+
+@pytest.mark.contract
+class TestActivities:
+    @pytest.mark.django_db
+    def test_presales_activities(self, session_client, teammate_client, workspace, project, states, teammate):
+        url = f"{_base(workspace.slug, project.id)}/timesheets/activities/"
+        assert teammate_client.post(url, {"name": "Discovery"}, format="json").status_code == 403
+        created = session_client.post(url, {"preset": "presales"}, format="json")
+        assert created.status_code == 201, created.content
+        names = [row["name"] for row in created.json()]
+        assert names[:4] == ["Discovery", "Architecture & design", "POC / demo", "Proposal"]
+        assert session_client.post(url, {"name": "proposal"}, format="json").status_code == 409
+        activities = {row["name"]: row["id"] for row in teammate_client.get(url).json()}
+
+        task = _issue(project, states["todo"], name="Acme RFP")
+        missing = _put(
+            teammate_client, workspace.slug, None, [{"issue_id": str(task.id), "day": "2026-12-01", "minutes": 60}]
+        )
+        assert missing.status_code == 400 and "activity" in missing.json()["error"]
+
+        response = _put(
+            teammate_client,
+            workspace.slug,
+            None,
+            [
+                {"issue_id": str(task.id), "activity_id": activities["Discovery"], "day": "2026-12-01", "minutes": 90},
+                {"issue_id": str(task.id), "activity_id": activities["Proposal"], "day": "2026-12-01", "minutes": 150},
+            ],
+        )
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert sorted((row["activity_name"], row["minutes"]) for row in body["rows"]) == [
+            ("Discovery", 90),
+            ("Proposal", 150),
+        ]
+        assert [a["name"] for a in body["activities"][str(project.id)]][:2] == ["Discovery", "Architecture & design"]
+
+        # logging from the work item needs an activity too
+        log_url = f"{_base(workspace.slug, project.id)}/issues/{task.id}/work-logs/"
+        assert teammate_client.post(log_url, {"day": "2026-12-02", "minutes": 30}, format="json").status_code == 400
+        logged = teammate_client.post(
+            log_url, {"day": "2026-12-02", "minutes": 30, "activity_id": activities["POC / demo"]}, format="json"
+        )
+        assert logged.status_code == 200, logged.content
+        assert {row["activity"]: row["minutes"] for row in logged.json()["by_activity"]} == {
+            "Proposal": 150,
+            "Discovery": 90,
+            "POC / demo": 30,
+        }
+
+        # one person's week goes to review as one line per work item, split by activity
+        teammate_client.post(f"{_ws(workspace.slug)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json")
+        (line,) = session_client.get(f"{_ws(workspace.slug)}/timesheets/review/?week=2026-11-30").json()["items"]
+        assert line["minutes"] == 270 and line["activities"][0] == {"name": "Proposal", "minutes": 150}
+
+        report = session_client.get(f"{_ws(workspace.slug)}/timesheets/report/?from=2026-11-30&to=2026-12-06").json()
+        assert {row["activity"]: row["hours"] for row in report["by_activity"]} == {
+            "Proposal": 2.5,
+            "Discovery": 1.5,
+            "POC / demo": 0.5,
+        }
+
+        # an activity with hours is switched off, not deleted; an unused one goes away
+        removed = session_client.delete(f"{url}{activities['Discovery']}/")
+        assert {row["name"]: row["is_active"] for row in removed.json()}["Discovery"] is False
+        session_client.delete(f"{url}{activities['Meetings']}/")
+        assert not TimesheetActivity.objects.filter(name="Meetings").exists()
+        assert IssueWorkLog.objects.filter(activity__name="Discovery").exists()

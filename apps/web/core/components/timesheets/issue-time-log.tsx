@@ -10,7 +10,7 @@ import useSWR from "swr";
 import { Timer } from "lucide-react";
 import { Button } from "@plane/propel/button";
 import { TOAST_TYPE, setToast } from "@plane/propel/toast";
-import { EModalPosition, EModalWidth, ModalCore } from "@plane/ui";
+import { CustomSelect, EModalPosition, EModalWidth, ModalCore } from "@plane/ui";
 import { renderFormattedDate } from "@plane/utils";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
@@ -32,18 +32,30 @@ export const IssueTimeLog = observer(function IssueTimeLog(props: Props) {
   const [day, setDay] = useState(todayIso());
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [activityId, setActivityId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const minutes = parseDuration(amount);
-  const valid = minutes !== null && minutes > 0 && !!day && day <= todayIso();
+  const activities = data?.activities ?? [];
+  const activity = activities.find((item) => item.id === activityId);
+  const valid =
+    minutes !== null && minutes > 0 && !!day && day <= todayIso() && (activities.length === 0 || !!activity);
 
   const save = async () => {
     if (!valid || minutes === null) return;
     setSaving(true);
     try {
-      const next = await timesheetService.logTime(workspaceSlug, projectId, issueId, { day, minutes, note });
+      const next = await timesheetService.logTime(workspaceSlug, projectId, issueId, {
+        day,
+        minutes,
+        note,
+        activity_id: activity?.id ?? null,
+      });
       await mutate(next, { revalidate: false });
-      setToast({ type: TOAST_TYPE.SUCCESS, title: `Logged ${formatDuration(minutes)} on ${renderFormattedDate(day)}` });
+      setToast({
+        type: TOAST_TYPE.SUCCESS,
+        title: `Logged ${formatDuration(minutes)}${activity ? ` of ${activity.name}` : ""} on ${renderFormattedDate(day)}`,
+      });
       setIsOpen(false);
       setAmount("");
       setNote("");
@@ -130,6 +142,29 @@ export const IssueTimeLog = observer(function IssueTimeLog(props: Props) {
               />
             </div>
           </div>
+          {activities.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <span className="text-11 font-medium text-tertiary">Activity</span>
+              <CustomSelect
+                value={activityId}
+                onChange={(value: string) => setActivityId(value)}
+                label={
+                  <span className={activity ? "text-13" : "text-13 text-placeholder"}>
+                    {activity?.name ?? "What part of the work was this?"}
+                  </span>
+                }
+                buttonClassName="w-full justify-between rounded-md border-[0.5px] border-subtle bg-surface-1 px-2 py-1.5"
+                className="w-full"
+                maxHeight="md"
+              >
+                {activities.map((item) => (
+                  <CustomSelect.Option key={item.id} value={item.id}>
+                    {item.name}
+                  </CustomSelect.Option>
+                ))}
+              </CustomSelect>
+            </div>
+          )}
           <div className="flex flex-col gap-1">
             <label htmlFor="log-time-note" className="text-11 font-medium text-tertiary">
               What did you work on? (optional)
@@ -142,6 +177,17 @@ export const IssueTimeLog = observer(function IssueTimeLog(props: Props) {
               className="rounded-md border-[0.5px] border-subtle bg-surface-1 px-2 py-1.5 text-13 outline-none focus:border-accent-strong"
             />
           </div>
+          {data && data.by_activity.some((row) => row.activity) && (
+            <div className="rounded-md bg-layer-1 px-3 py-2 text-12">
+              <div className="mb-1 text-11 font-medium text-tertiary">By activity</div>
+              {data.by_activity.slice(0, 6).map((row) => (
+                <div key={row.activity ?? "none"} className="flex justify-between">
+                  <span className={row.activity ? "" : "text-tertiary"}>{row.activity ?? "No activity"}</span>
+                  <span className="font-medium">{formatDuration(row.minutes)}</span>
+                </div>
+              ))}
+            </div>
+          )}
           {data && data.by_member.length > 0 && (
             <div className="rounded-md bg-layer-1 px-3 py-2 text-12">
               <div className="mb-1 text-11 font-medium text-tertiary">Logged on this work item</div>

@@ -13,6 +13,7 @@ import { Avatar } from "@plane/ui";
 import { getFileURL } from "@plane/utils";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
+import { useProject } from "@/hooks/store/use-project";
 import { useMember } from "@/hooks/store/use-member";
 // services
 import { timesheetService } from "@/services/timesheet.service";
@@ -44,16 +45,17 @@ const rangeDates = (range: TRange, today: string): [string, string] => {
 const shortDate = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
 
-type Props = { workspaceSlug: string; projectId: string };
+type Props = { workspaceSlug: string; projectId?: string };
 
 export const TimesheetReport = observer(function TimesheetReport(props: Props) {
   const { workspaceSlug, projectId } = props;
   const { getUserDetails } = useMember();
   const { setPeekIssue } = useIssueDetail();
+  const { getProjectById } = useProject();
   const [range, setRange] = useState<TRange>("8w");
   const [from, to] = rangeDates(range, todayIso());
-  const { data, isLoading } = useSWR(`TIMESHEET_REPORT_${projectId}_${from}_${to}`, () =>
-    timesheetService.getReport(workspaceSlug, projectId, from, to)
+  const { data, isLoading } = useSWR(`TIMESHEET_REPORT_${workspaceSlug}_${projectId ?? "all"}_${from}_${to}`, () =>
+    timesheetService.getReport(workspaceSlug, from, to, { projectId })
   );
 
   const name = (id: string) => getUserDetails(id)?.display_name ?? "Former member";
@@ -72,6 +74,8 @@ export const TimesheetReport = observer(function TimesheetReport(props: Props) {
     [data]
   );
   const maxEpic = Math.max(1, ...(data?.by_epic ?? []).map((row) => row.hours));
+  const maxActivity = Math.max(1, ...(data?.by_activity ?? []).map((row) => row.hours));
+  const maxProject = Math.max(1, ...(data?.by_project ?? []).map((row) => row.hours));
   const maxPerson = Math.max(1, ...(data?.by_member ?? []).map((row) => row.hours));
 
   return (
@@ -160,7 +164,12 @@ export const TimesheetReport = observer(function TimesheetReport(props: Props) {
                               type="button"
                               className="flex min-w-0 items-center gap-1.5 hover:underline"
                               onClick={() =>
-                                setPeekIssue({ workspaceSlug, projectId, issueId: row.epic!.id, isArchived: false })
+                                setPeekIssue({
+                                  workspaceSlug,
+                                  projectId: row.epic!.project_id ?? projectId ?? "",
+                                  issueId: row.epic!.id,
+                                  isArchived: false,
+                                })
                               }
                             >
                               <Layers className="size-3.5 flex-shrink-0 text-secondary" />
@@ -185,6 +194,56 @@ export const TimesheetReport = observer(function TimesheetReport(props: Props) {
                     ))}
                   </ul>
                 </section>
+
+                {data.by_activity.some((row) => row.activity) && (
+                  <section className="rounded-md border border-subtle p-3">
+                    <h4 className="mb-2 text-body-sm-medium">Hours by activity</h4>
+                    <ul className="flex flex-col gap-2">
+                      {data.by_activity.map((row) => (
+                        <li key={row.activity ?? "none"} className="flex flex-col gap-1">
+                          <div className="flex items-center gap-2 text-body-xs-regular">
+                            <span className={row.activity ? "truncate" : "truncate text-tertiary"}>
+                              {row.activity ?? "No activity"}
+                            </span>
+                            <span className="ml-auto flex-shrink-0 text-tertiary">
+                              {row.people} {row.people === 1 ? "person" : "people"} ·{" "}
+                              {Math.round((row.hours / Math.max(data.totals.hours, 0.01)) * 100)}%
+                            </span>
+                            <span className="w-14 flex-shrink-0 text-right font-medium">{row.hours}h</span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-layer-2">
+                            <div
+                              className="h-full rounded-full bg-accent-primary"
+                              style={{ width: `${(row.hours / maxActivity) * 100}%`, opacity: row.activity ? 1 : 0.4 }}
+                            />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
+                {!projectId && data.by_project.length > 1 && (
+                  <section className="rounded-md border border-subtle p-3">
+                    <h4 className="mb-2 text-body-sm-medium">Hours by project</h4>
+                    <ul className="flex flex-col gap-2">
+                      {data.by_project.map((row) => (
+                        <li key={row.project_id} className="flex flex-col gap-1">
+                          <div className="flex items-center gap-2 text-body-xs-regular">
+                            <span className="truncate">{getProjectById(row.project_id)?.name ?? "Project"}</span>
+                            <span className="ml-auto w-14 flex-shrink-0 text-right font-medium">{row.hours}h</span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-layer-2">
+                            <div
+                              className="h-full rounded-full bg-accent-primary"
+                              style={{ width: `${(row.hours / maxProject) * 100}%` }}
+                            />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
 
                 <section className="rounded-md border border-subtle p-3">
                   <h4 className="mb-2 text-body-sm-medium">People</h4>
@@ -259,7 +318,12 @@ export const TimesheetReport = observer(function TimesheetReport(props: Props) {
                               type="button"
                               className="flex min-w-0 items-center gap-1.5 text-left hover:underline"
                               onClick={() =>
-                                setPeekIssue({ workspaceSlug, projectId, issueId: row.id, isArchived: false })
+                                setPeekIssue({
+                                  workspaceSlug,
+                                  projectId: row.project_id ?? projectId ?? "",
+                                  issueId: row.id,
+                                  isArchived: false,
+                                })
                               }
                             >
                               <span className="text-tertiary">{row.identifier}</span>

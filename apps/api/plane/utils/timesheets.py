@@ -2,14 +2,23 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Timesheet helpers: weeks, epics (top-level parents) and the hours report (fork feature)."""
+"""Timesheet helpers: weeks across a workspace, who reviews what, epics (top-level parents) and the hours
+report (fork feature)."""
 
 from collections import defaultdict
 from datetime import date, timedelta
 
 from django.utils import timezone
 
-from plane.db.models import Issue, IssueWorkLog, ModuleIssue, ProjectMember, TimesheetItemApproval, TimesheetWeek
+from plane.db.models import (
+    Issue,
+    IssueWorkLog,
+    ModuleIssue,
+    ProjectMember,
+    TimesheetItemApproval,
+    TimesheetWeek,
+    WorkspaceMember,
+)
 
 ADMIN_ROLE = 20
 MEMBER_ROLE = 15
@@ -39,15 +48,35 @@ def project_role(user, project_id):
     return member.role if member else 0
 
 
-def item_leads(project_id, issue_ids):
-    """Work item id -> the people who may approve hours on it: its lead and the leads of its modules
-    (active project members only). Remove the person who logged the hours before using it."""
-    issue_ids = set(issue_ids)
-    active = set(
-        ProjectMember.objects.filter(project_id=project_id, is_active=True, role__gte=MEMBER_ROLE).values_list(
-            "member_id", flat=True
-        )
+def is_workspace_admin(user, workspace_id):
+    return WorkspaceMember.objects.filter(
+        workspace_id=workspace_id, member=user, is_active=True, role__gte=ADMIN_ROLE
+    ).exists()
+
+
+def project_ids_with_role(user, workspace_id, role):
+    """Projects of the workspace where the person is an active member with at least that role."""
+    return set(
+        ProjectMember.objects.filter(
+            workspace_id=workspace_id,
+            member=user,
+            is_active=True,
+            role__gte=role,
+            project__archived_at__isnull=True,
+        ).values_list("project_id", flat=True)
     )
+
+
+def item_leads(issue_ids):
+    """Work item id -> the people who may approve hours on it: its lead and the leads of its modules
+    (active members of the work item's project only). Remove the person who logged the hours before use."""
+    issue_ids = set(issue_ids)
+    project_of = dict(Issue.all_objects.filter(pk__in=issue_ids).values_list("id", "project_id"))
+    active = defaultdict(set)
+    for project_id, member_id in ProjectMember.objects.filter(
+        project_id__in=set(project_of.values()), is_active=True, role__gte=MEMBER_ROLE
+    ).values_list("project_id", "member_id"):
+        active[project_id].add(member_id)
     leads = defaultdict(set)
     for issue_id, lead_id in Issue.all_objects.filter(pk__in=issue_ids, lead_id__isnull=False).values_list(
         "id", "lead_id"
@@ -57,7 +86,10 @@ def item_leads(project_id, issue_ids):
         issue_id__in=issue_ids, module__deleted_at__isnull=True, module__lead_id__isnull=False
     ).values_list("issue_id", "module__lead_id"):
         leads[issue_id].add(lead_id)
-    return {issue_id: {user for user in leads.get(issue_id, set()) if user in active} for issue_id in issue_ids}
+    return {
+        issue_id: {user for user in leads.get(issue_id, set()) if user in active.get(project_of.get(issue_id), set())}
+        for issue_id in issue_ids
+    }
 
 
 def approvers_of(leads, issue_id, submitter_id):
@@ -65,38 +97,66 @@ def approvers_of(leads, issue_id, submitter_id):
     return leads.get(issue_id, set()) - {submitter_id}
 
 
-def week_item_minutes(week):
-    """Work item id -> minutes the person logged on it in that week."""
-    totals = defaultdict(int)
-    for issue_id, minutes in IssueWorkLog.objects.filter(
-        project_id=week.project_id,
+class Reviewer:
+    """What one person may review in a workspace: everything as a workspace admin, every item of a project
+    they administer, and items they (or a module of the item) lead."""
+
+    def __init__(self, user, workspace_id):
+        self.user_id = user.id
+        self.is_workspace_admin = is_workspace_admin(user, workspace_id)
+        self.admin_projects = project_ids_with_role(user, workspace_id, ADMIN_ROLE)
+
+    def can_review(self, leads, issue_id, project_id, submitter_id):
+        return (
+            self.is_workspace_admin
+            or project_id in self.admin_projects
+            or self.user_id in approvers_of(leads, issue_id, submitter_id)
+        )
+
+
+def week_logs(week):
+    return IssueWorkLog.objects.filter(
+        workspace_id=week.workspace_id,
         member_id=week.member_id,
         day__gte=week.week_start,
         day__lte=week.week_start + timedelta(days=6),
-    ).values_list("issue_id", "minutes"):
+    )
+
+
+def week_item_minutes(week):
+    """Work item id -> minutes the person logged on it in that week (all activities)."""
+    totals = defaultdict(int)
+    for issue_id, minutes in week_logs(week).values_list("issue_id", "minutes"):
         totals[issue_id] += minutes
     return dict(totals)
 
 
-def submit_week_items(week, auto_approve_by=None):
+def submit_week_items(week, approved_projects=frozenset(), approve_all=False):
     """Put each work item of a week up for approval. Items already approved with the same hours stay
-    approved; `auto_approve_by` (a project admin submitting their own week) approves everything."""
+    approved; items in `approved_projects` (projects the person administers) or everything when
+    `approve_all` (a workspace admin) are approved straight away."""
     minutes = week_item_minutes(week)
+    project_of = dict(Issue.all_objects.filter(pk__in=minutes.keys()).values_list("id", "project_id"))
     existing = {row.issue_id: row for row in TimesheetItemApproval.objects.filter(week=week)}
     now = timezone.now()
     for issue_id, row in existing.items():
         if issue_id not in minutes:
             TimesheetItemApproval.all_objects.filter(pk=row.pk).delete()
     for issue_id, total in minutes.items():
+        auto = approve_all or project_of.get(issue_id) in approved_projects
         row = existing.get(issue_id)
         if row is None:
-            row = TimesheetItemApproval(project_id=week.project_id, week=week, issue_id=issue_id)
-        elif auto_approve_by is None and row.status == TimesheetItemApproval.Status.APPROVED and row.minutes == total:
+            row = TimesheetItemApproval(project_id=project_of[issue_id], week=week, issue_id=issue_id)
+        elif not auto and row.status == TimesheetItemApproval.Status.APPROVED and row.minutes == total:
             continue
         row.minutes = total
         row.note = ""
-        if auto_approve_by is not None:
-            row.status, row.reviewed_by, row.reviewed_at = TimesheetItemApproval.Status.APPROVED, auto_approve_by, now
+        if auto:
+            row.status, row.reviewed_by_id, row.reviewed_at = (
+                TimesheetItemApproval.Status.APPROVED,
+                week.member_id,
+                now,
+            )
         else:
             row.status, row.reviewed_by, row.reviewed_at = TimesheetItemApproval.Status.SUBMITTED, None, None
         row.save()
@@ -128,10 +188,18 @@ def refresh_week_status(week):
     return week
 
 
-def issue_index(project_id):
-    """Every work item of the project (archived included, so old logs still resolve): id -> row."""
-    rows = Issue.all_objects.filter(project_id=project_id, deleted_at__isnull=True).values(
-        "id", "name", "sequence_id", "parent_id", "state__group", "project__identifier", "archived_at", "is_draft"
+def issue_index(project_ids):
+    """Every work item of the projects (archived included, so old logs still resolve): id -> row."""
+    rows = Issue.all_objects.filter(project_id__in=list(project_ids), deleted_at__isnull=True).values(
+        "id",
+        "name",
+        "sequence_id",
+        "parent_id",
+        "project_id",
+        "state__group",
+        "project__identifier",
+        "archived_at",
+        "is_draft",
     )
     index = {}
     for row in rows:
@@ -172,16 +240,24 @@ def issue_summary(issue_id, index):
     row = index.get(issue_id)
     if row is None:
         return None
-    return {"id": str(issue_id), "identifier": identifier(row), "name": row["name"]}
+    return {
+        "id": str(issue_id),
+        "identifier": identifier(row),
+        "name": row["name"],
+        "project_id": str(row["project_id"]),
+    }
 
 
-def build_report(project_id, start, end, member_id=None):
-    """Hours logged in the project between two days (inclusive), sliced every way the charts need."""
-    logs = IssueWorkLog.objects.filter(project_id=project_id, day__gte=start, day__lte=end)
+def build_report(workspace_id, project_ids, start, end, member_id=None):
+    """Hours logged in the projects between two days (inclusive), sliced every way the charts need."""
+    project_ids = list(project_ids)
+    logs = IssueWorkLog.objects.filter(
+        workspace_id=workspace_id, project_id__in=project_ids, day__gte=start, day__lte=end
+    )
     if member_id:
         logs = logs.filter(member_id=member_id)
-    logs = list(logs.values("issue_id", "member_id", "day", "minutes"))
-    index = issue_index(project_id)
+    logs = list(logs.values("issue_id", "project_id", "member_id", "day", "minutes", "activity__name"))
+    index = issue_index(project_ids)
     parents = parents_in(index)
 
     weeks = []
@@ -190,7 +266,7 @@ def build_report(project_id, start, end, member_id=None):
         weeks.append(cursor)
         cursor += timedelta(days=7)
 
-    statuses = TimesheetWeek.objects.filter(project_id=project_id, week_start__in=weeks)
+    statuses = TimesheetWeek.objects.filter(workspace_id=workspace_id, week_start__in=weeks)
     if member_id:
         statuses = statuses.filter(member_id=member_id)
     status_of = {(row.member_id, row.week_start): row.status for row in statuses}
@@ -202,6 +278,8 @@ def build_report(project_id, start, end, member_id=None):
     by_member = defaultdict(lambda: {"minutes": 0, "approved": 0, "submitted": 0, "draft": 0})
     by_epic = defaultdict(lambda: {"minutes": 0, "members": set(), "items": set()})
     by_issue = defaultdict(lambda: {"minutes": 0, "members": set()})
+    by_activity = defaultdict(lambda: {"minutes": 0, "members": set()})
+    by_project = defaultdict(int)
     by_week = {w: {"minutes": 0, "by_member": defaultdict(int)} for w in weeks}
     by_day = defaultdict(int)
     epic_cache = {}
@@ -230,6 +308,11 @@ def build_report(project_id, start, end, member_id=None):
         by_epic[epic]["minutes"] += minutes
         by_epic[epic]["members"].add(member)
         by_epic[epic]["items"].add(log["issue_id"])
+
+        activity = log["activity__name"]
+        by_activity[activity]["minutes"] += minutes
+        by_activity[activity]["members"].add(member)
+        by_project[log["project_id"]] += minutes
 
         by_issue[log["issue_id"]]["minutes"] += minutes
         by_issue[log["issue_id"]]["members"].add(member)
@@ -295,6 +378,17 @@ def build_report(project_id, start, end, member_id=None):
             key=lambda row: -row["hours"],
         ),
         "by_epic": epics,
+        "by_activity": sorted(
+            (
+                {"activity": name, "hours": hours(row["minutes"]), "people": len(row["members"])}
+                for name, row in by_activity.items()
+            ),
+            key=lambda row: (row["activity"] is None, -row["hours"]),
+        ),
+        "by_project": sorted(
+            ({"project_id": str(project), "hours": hours(minutes)} for project, minutes in by_project.items()),
+            key=lambda row: -row["hours"],
+        ),
         "by_week": [
             {
                 "week_start": week.isoformat(),

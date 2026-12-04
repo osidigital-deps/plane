@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Time logged against work items, and the weekly timesheets people submit (fork feature)."""
+"""Time logged against work items, and the weekly timesheets people submit (fork feature).
+
+A timesheet week belongs to a person in a workspace and covers their hours on work items in every project
+of it. Each work item's hours are approved separately (TimesheetItemApproval). Hours can be tagged with an
+activity from the work item's project (TimesheetActivity), e.g. Discovery or Proposal for presales."""
 
 # Django imports
 from django.conf import settings
@@ -12,15 +16,55 @@ from django.db.models import Q
 
 # Module imports
 from .project import ProjectBaseModel
+from .workspace import WorkspaceBaseModel
 
 MINUTES_PER_DAY = 24 * 60
 
+# the starting list a project admin can add for presales work
+PRESALES_ACTIVITIES = [
+    "Discovery",
+    "Architecture & design",
+    "POC / demo",
+    "Proposal",
+    "Estimation",
+    "Meetings",
+    "Other",
+]
+
+
+class TimesheetActivity(ProjectBaseModel):
+    """A kind of work hours are logged as in a project, so reports show where the time goes."""
+
+    name = models.CharField(max_length=255)
+    sort_order = models.FloatField(default=65535)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "Timesheet Activity"
+        verbose_name_plural = "Timesheet Activities"
+        db_table = "timesheet_activities"
+        ordering = ("sort_order", "name")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "name"],
+                condition=Q(deleted_at__isnull=True),
+                name="timesheet_activity_unique_project_name",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
 
 class IssueWorkLog(ProjectBaseModel):
-    """Minutes one person worked on one work item on one day. One row per (work item, person, day)."""
+    """Minutes one person worked on one work item on one day, as one activity (or none).
+    One row per (work item, person, day, activity)."""
 
     issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, related_name="work_logs")
     member = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="work_logs")
+    activity = models.ForeignKey(
+        "db.TimesheetActivity", on_delete=models.SET_NULL, null=True, blank=True, related_name="work_logs"
+    )
     day = models.DateField()
     minutes = models.PositiveIntegerField(validators=[MinValueValidator(1), MaxValueValidator(MINUTES_PER_DAY)])
     note = models.TextField(blank=True, default="")
@@ -32,9 +76,10 @@ class IssueWorkLog(ProjectBaseModel):
         ordering = ("-day", "-created_at")
         constraints = [
             models.UniqueConstraint(
-                fields=["issue", "member", "day"],
+                fields=["issue", "member", "day", "activity"],
                 condition=Q(deleted_at__isnull=True),
-                name="issue_work_log_unique_issue_member_day",
+                nulls_distinct=False,
+                name="issue_work_log_unique_issue_member_day_activity",
             )
         ]
         indexes = [
@@ -46,8 +91,9 @@ class IssueWorkLog(ProjectBaseModel):
         return f"{self.member_id} {self.issue_id} {self.day} {self.minutes}m"
 
 
-class TimesheetWeek(ProjectBaseModel):
-    """A person's week in a project: open for editing until submitted, then approved or sent back."""
+class TimesheetWeek(WorkspaceBaseModel):
+    """A person's week in a workspace: open for editing until submitted; approved once each work item's
+    hours are. `project` is unused (weeks used to be per project)."""
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -72,9 +118,9 @@ class TimesheetWeek(ProjectBaseModel):
         ordering = ("-week_start",)
         constraints = [
             models.UniqueConstraint(
-                fields=["project", "member", "week_start"],
+                fields=["workspace", "member", "week_start"],
                 condition=Q(deleted_at__isnull=True),
-                name="timesheet_week_unique_project_member_week",
+                name="timesheet_week_unique_workspace_member_week",
             )
         ]
 

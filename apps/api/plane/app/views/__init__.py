@@ -149,6 +149,7 @@ from .issue.team_metrics import TeamMetricsEndpoint, IssueHoldEndpoint
 from .issue.move import IssueMoveEndpoint
 from .timesheet import (
     IssueWorkLogEndpoint,
+    TimesheetActivityEndpoint,
     TimesheetReportEndpoint,
     TimesheetReviewEndpoint,
     TimesheetSubmitEndpoint,

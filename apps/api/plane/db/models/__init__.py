@@ -82,7 +82,7 @@ from .favorite import UserFavorite
 
 from .issue_type import IssueType, ProjectIssueType, ensure_default_issue_type
 from .issue_move import IssueMoveRecord
-from .timesheet import IssueWorkLog, TimesheetItemApproval, TimesheetWeek
+from .timesheet import IssueWorkLog, TimesheetActivity, TimesheetItemApproval, TimesheetWeek
 
 from .recent_visit import UserRecentVisit
 
