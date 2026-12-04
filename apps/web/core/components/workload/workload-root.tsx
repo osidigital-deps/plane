@@ -8,31 +8,37 @@ import { useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { useTheme } from "next-themes";
 import useSWR from "swr";
-import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { Avatar, CustomSearchSelect } from "@plane/ui";
 import { getFileURL } from "@plane/utils";
 // hooks
-import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
 import { useUser } from "@/hooks/store/user";
 // services
 import { workloadService } from "@/services/workload.service";
 // local
+import { WorkloadPanel } from "./workload-panel";
+// local
 import type { TBucket, TWorkloadItem, TWorkloadUnit } from "./workload-utils";
 import {
   LEVEL_COLORS,
   LEVEL_LABELS,
+  addDays,
   bucketLabel,
   bucketTitle,
   buildBuckets,
   computeLoad,
+  defaultStartFor,
+  explainCell,
   formatLoad,
+  groupBuckets,
   isWorkingDay,
   levelTextIsLight,
   loadLevel,
   shiftStart,
   todayIso,
   viewStart,
+  weekBand,
 } from "./workload-utils";
 
 const UNITS: { key: TWorkloadUnit; label: string }[] = [
@@ -63,11 +69,6 @@ const saveUnit = (unit: TWorkloadUnit) => {
   }
 };
 
-const shortDate = (iso: string | null) =>
-  iso
-    ? new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" })
-    : "–";
-
 type TSelection = { memberId: string; bucketKey: string };
 type THover = TSelection & { x: number; y: number };
 
@@ -78,7 +79,6 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
   const { workspaceSlug } = props;
   const { getUserDetails } = useMember();
   const { data: currentUser } = useUser();
-  const { setPeekIssue } = useIssueDetail();
   const { resolvedTheme } = useTheme();
   const dark = !!resolvedTheme?.includes("dark");
   const today = todayIso();
@@ -92,11 +92,13 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
   const [hover, setHover] = useState<THover | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
-  const { data, isLoading } = useSWR(`WORKLOAD_${workspaceSlug}_${projectIds.join(",")}`, () =>
+  const { data, isLoading, mutate } = useSWR(`WORKLOAD_${workspaceSlug}_${projectIds.join(",")}`, () =>
     workloadService.getWorkload(workspaceSlug, projectIds)
   );
   // the project list for the filter comes from the unfiltered call
-  const { data: everything } = useSWR(`WORKLOAD_${workspaceSlug}_`, () => workloadService.getWorkload(workspaceSlug));
+  const { data: everything, mutate: mutateEverything } = useSWR(`WORKLOAD_${workspaceSlug}_`, () =>
+    workloadService.getWorkload(workspaceSlug)
+  );
 
   const buckets = useMemo(() => buildBuckets(unit, start), [unit, start]);
   const load = useMemo(
@@ -109,13 +111,13 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
     [everything, data]
   );
 
-  const name = (id: string) => getUserDetails(id)?.display_name ?? "Former member";
+  // people who just joined (e.g. a project moved in) may not be in the member cache yet
+  const sent = useMemo(() => new Map((data?.members ?? []).map((member) => [member.id, member])), [data]);
+  const name = (id: string) => getUserDetails(id)?.display_name ?? sent.get(id)?.display_name ?? "Former member";
   const people = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    const label = (id: string) => getUserDetails(id)?.display_name ?? "";
-    const ids = (data?.member_ids ?? []).filter(
-      (id) => !needle || (getUserDetails(id)?.display_name ?? "").toLowerCase().includes(needle)
-    );
+    const label = (id: string) => getUserDetails(id)?.display_name ?? sent.get(id)?.display_name ?? "";
+    const ids = (data?.member_ids ?? []).filter((id) => !needle || label(id).toLowerCase().includes(needle));
     // a fresh array from filter(), so sorting it in place is safe
     // oxlint-disable-next-line unicorn/no-array-sort
     return ids.sort((a, b) =>
@@ -123,7 +125,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
         ? (load[b]?.average ?? 0) - (load[a]?.average ?? 0) || label(a).localeCompare(label(b))
         : label(a).localeCompare(label(b))
     );
-  }, [data, search, sort, load, getUserDetails]);
+  }, [data, search, sort, load, getUserDetails, sent]);
 
   const changeUnit = (next: TWorkloadUnit) => {
     setUnit(next);
@@ -134,6 +136,15 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
 
   const containsToday = (bucket: TBucket) => bucket.start <= today && today <= bucket.end;
   const cellWidth = CELL_WIDTH[unit];
+  const groups = useMemo(() => groupBuckets(unit, buckets), [unit, buckets]);
+  /** a vertical line where a new week (day view), month (week view) or year (month view) starts */
+  const startsGroup = (bucket: TBucket) =>
+    bucket.key !== buckets[0]?.key &&
+    (unit === "day"
+      ? !((new Date(`${bucket.start}T00:00:00Z`).getUTCDay() + 6) % 7)
+      : unit === "week"
+        ? addDays(bucket.start, 3).slice(0, 7) !== addDays(bucket.start, -4).slice(0, 7)
+        : bucket.start.slice(5, 7) === "01");
 
   const selectedItems: TWorkloadItem[] = useMemo(() => {
     if (!selected) return [];
@@ -143,6 +154,12 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
     return (ids ?? []).map((id) => itemsById.get(id)).filter((item): item is TWorkloadItem => !!item);
   }, [selected, load, itemsById]);
   const selectedBucket = buckets.find((bucket) => bucket.key === selected?.bucketKey);
+  const selectedLeading: TWorkloadItem[] = useMemo(() => {
+    if (!selected || selected.bucketKey === UNDATED) return [];
+    return (load[selected.memberId]?.cells[selected.bucketKey]?.ledIds ?? [])
+      .map((id) => itemsById.get(id))
+      .filter((item): item is TWorkloadItem => !!item);
+  }, [selected, load, itemsById]);
 
   const projectOptions = (everything?.projects ?? []).map((project) => ({
     value: project.id,
@@ -263,8 +280,12 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
           ))}
         </span>
         <span>
-          {unit === "day" ? "Per day." : "Average per working day."} Counts open work items a person is assigned to,
-          from start to due date. Done, cancelled and on-hold items don&apos;t count; overdue ones count until today.
+          {unit === "day"
+            ? "Per day."
+            : "Average per working day, so one item that runs 2 days of a 5-day week shows 0.4."}{" "}
+          Counts open work items a person is assigned to, from start to due date. Done, cancelled and on-hold items
+          don&apos;t count; overdue ones count until today. A dot marks work items the person leads but isn&apos;t
+          doing. Click a cell to tick items off or add a task.
         </span>
       </div>
 
@@ -281,45 +302,54 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
               <tr>
                 <th
                   scope="col"
-                  className="sticky top-0 left-0 z-20 border-r border-b border-subtle bg-surface-1 px-3 py-1.5 text-left text-caption-sm-medium text-tertiary"
+                  rowSpan={2}
+                  className="sticky top-0 left-0 z-20 border-r border-b border-subtle bg-surface-1 px-3 py-1.5 text-left align-bottom text-caption-sm-medium text-tertiary"
                   style={{ minWidth: NAME_WIDTH, width: NAME_WIDTH }}
                 >
                   Person
                 </th>
                 <th
                   scope="col"
-                  className="sticky top-0 z-10 border-b border-subtle bg-surface-1 px-1 py-1.5 text-center text-caption-sm-medium text-tertiary"
+                  rowSpan={2}
+                  className="sticky top-0 z-10 border-b border-subtle bg-surface-1 px-1 py-1.5 text-center align-bottom text-caption-sm-medium text-tertiary"
                   title="Average over the columns shown"
                 >
                   Avg
                 </th>
-                {buckets.map((bucket, index) => {
-                  const firstOfGroup =
-                    index === 0 ||
-                    (unit === "day" && bucket.start.endsWith("-01")) ||
-                    (unit === "week" && bucket.start.slice(5, 7) !== buckets[index - 1].start.slice(5, 7)) ||
-                    (unit === "month" && bucket.start.slice(5, 7) === "01");
+                {groups.map((group) => (
+                  <th
+                    key={group.key}
+                    scope="colgroup"
+                    colSpan={group.span}
+                    className="sticky top-0 z-10 h-6 border-b border-l border-subtle bg-surface-1 px-2 text-left text-caption-sm-medium whitespace-nowrap text-secondary"
+                  >
+                    {group.label}
+                  </th>
+                ))}
+              </tr>
+              <tr>
+                {buckets.map((bucket) => {
+                  const isToday = containsToday(bucket);
+                  const weekend = unit === "day" && !isWorkingDay(bucket.start);
                   return (
                     <th
                       key={bucket.key}
                       scope="col"
                       title={bucketTitle(unit, bucket)}
-                      className={`font-normal sticky top-0 z-10 border-b border-subtle bg-surface-1 px-0 py-1 text-center ${
-                        containsToday(bucket) ? "text-accent-primary" : "text-tertiary"
-                      }`}
+                      className={`font-normal sticky top-6 z-10 border-b border-subtle px-0 py-1 text-center ${
+                        startsGroup(bucket) ? "border-l" : ""
+                      } ${isToday ? "bg-accent-primary/10 text-accent-primary" : weekend ? "bg-layer-2 text-placeholder" : "bg-surface-1 text-tertiary"}`}
                       style={{ minWidth: cellWidth, width: cellWidth }}
                     >
-                      <div className="h-3.5 text-caption-xs-medium whitespace-nowrap text-secondary">
-                        {firstOfGroup && unit === "day"
-                          ? new Date(`${bucket.start}T00:00:00Z`).toLocaleDateString(undefined, {
-                              month: "short",
-                              timeZone: "UTC",
-                            })
-                          : firstOfGroup && unit === "month"
-                            ? bucket.start.slice(0, 4)
-                            : ""}
-                      </div>
-                      <div className={containsToday(bucket) ? "font-semibold" : ""}>{bucketLabel(unit, bucket)}</div>
+                      {unit === "day" && (
+                        <div className="text-caption-xs-regular">
+                          {new Date(`${bucket.start}T00:00:00Z`).toLocaleDateString(undefined, {
+                            weekday: "narrow",
+                            timeZone: "UTC",
+                          })}
+                        </div>
+                      )}
+                      <div className={isToday ? "font-semibold" : ""}>{bucketLabel(unit, bucket)}</div>
                     </th>
                   );
                 })}
@@ -337,7 +367,11 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                       className="font-normal sticky left-0 z-10 border-r border-b border-subtle bg-surface-1 px-3 py-1 text-left"
                     >
                       <span className="flex items-center gap-1.5">
-                        <Avatar name={member?.display_name} src={getFileURL(member?.avatar_url ?? "")} size="sm" />
+                        <Avatar
+                          name={name(memberId)}
+                          src={getFileURL(member?.avatar_url ?? sent.get(memberId)?.avatar_url ?? "")}
+                          size="sm"
+                        />
                         <span className="truncate text-body-xs-medium text-primary">
                           {name(memberId)}
                           {memberId === currentUser?.id ? " (you)" : ""}
@@ -362,13 +396,24 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                       const level = loadLevel(cell?.load ?? 0);
                       const weekend = unit === "day" && !isWorkingDay(bucket.start);
                       const isSelected = selected?.memberId === memberId && selected?.bucketKey === bucket.key;
+                      // day view: weekends darker, alternate weeks banded, a line at each Monday
+                      const shade = containsToday(bucket)
+                        ? "bg-accent-primary/5"
+                        : weekend
+                          ? "bg-layer-2"
+                          : unit === "day" && weekBand(bucket.start) === 1
+                            ? "bg-layer-1"
+                            : "";
                       return (
-                        <td key={bucket.key} className={`border-b border-subtle p-px ${weekend ? "bg-layer-1" : ""}`}>
+                        <td
+                          key={bucket.key}
+                          className={`border-b border-subtle p-px ${shade} ${startsGroup(bucket) ? "border-l" : ""}`}
+                        >
                           <button
                             type="button"
                             aria-label={`${name(memberId)}, ${bucketTitle(unit, bucket)}: ${
                               formatLoad(cell?.load ?? 0) || "no"
-                            } work items in parallel`}
+                            } work items in parallel${cell?.ledIds.length ? `, leading ${cell.ledIds.length}` : ""}`}
                             onClick={() => setSelected(isSelected ? null : { memberId, bucketKey: bucket.key })}
                             onMouseEnter={(event) => {
                               const box = event.currentTarget.getBoundingClientRect();
@@ -383,7 +428,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                               });
                             }}
                             onMouseLeave={() => setHover(null)}
-                            className={`flex h-7 w-full items-center justify-center rounded-sm text-caption-xs-medium ${
+                            className={`relative flex h-7 w-full items-center justify-center rounded-sm text-caption-xs-medium ${
                               isSelected ? "ring-2 ring-accent-strong ring-offset-1" : ""
                             } ${containsToday(bucket) && level === 0 ? "bg-accent-primary/5" : ""}`}
                             style={{
@@ -396,6 +441,13 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                               : level
                                 ? formatLoad(cell?.load ?? 0)
                                 : ""}
+                            {!!cell?.ledIds.length && (
+                              <span
+                                aria-hidden
+                                className="border-surface-1 absolute top-0.5 right-0.5 size-1.5 rounded-full border"
+                                style={{ backgroundColor: level >= 3 && !dark ? "#ffffff" : "#10213a" }}
+                              />
+                            )}
                           </button>
                         </td>
                       );
@@ -415,13 +467,10 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
           >
             <div className="text-caption-sm-medium text-primary">{name(hover.memberId)}</div>
             <div className="text-tertiary">{bucketTitle(unit, hoverBucket)}</div>
-            <div className="mt-1 text-secondary">
-              {hoverCell.load > 0
-                ? `${formatLoad(hoverCell.load)} in parallel${unit === "day" ? "" : " on average"} · ${
-                    hoverCell.itemIds.length
-                  } work ${hoverCell.itemIds.length === 1 ? "item" : "items"}`
-                : "Free"}
-            </div>
+            <div className="mt-1 text-secondary">{explainCell(unit, hoverCell, hoverBucket)}</div>
+            {hoverCell.ledIds.length > 0 && (
+              <div className="text-secondary">Leading {hoverCell.ledIds.length} more (overseeing, not counted)</div>
+            )}
             {hoverCell.itemIds.slice(0, 3).map((id) => (
               <div key={id} className="truncate text-tertiary">
                 {itemsById.get(id)?.identifier} {itemsById.get(id)?.name}
@@ -434,75 +483,28 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
         )}
       </div>
 
-      {/* what is behind the selected cell */}
+      {/* what is behind the selected cell: a checklist to tick off and add to */}
       {selected && (
-        <section className="max-h-[38%] overflow-auto rounded-md border border-subtle">
-          <div className="sticky top-0 flex items-center gap-2 border-b border-subtle bg-layer-1 px-3 py-2">
-            <span className="text-body-sm-medium">{name(selected.memberId)}</span>
-            <span className="text-caption-md-regular text-tertiary">
-              {selected.bucketKey === UNDATED
-                ? "Open work items with no start or due date"
-                : selectedBucket
-                  ? bucketTitle(unit, selectedBucket)
-                  : ""}
-              {" · "}
-              {selectedItems.length} work {selectedItems.length === 1 ? "item" : "items"}
-            </span>
-            <button
-              type="button"
-              aria-label="Close"
-              onClick={() => setSelected(null)}
-              className="ml-auto rounded-sm p-0.5 hover:bg-layer-2"
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-          {selectedItems.length === 0 ? (
-            <p className="px-3 py-3 text-body-xs-regular text-tertiary">Free: nothing assigned for this period.</p>
-          ) : (
-            <table className="w-full text-body-xs-regular">
-              <tbody>
-                {selectedItems.map((item) => {
-                  const overdue = !!item.target_date && item.target_date < today;
-                  return (
-                    <tr key={item.id} className="border-b border-subtle last:border-b-0">
-                      <td className="px-3 py-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPeekIssue({
-                              workspaceSlug,
-                              projectId: item.project_id,
-                              issueId: item.id,
-                              isArchived: false,
-                            })
-                          }
-                          className="flex min-w-0 items-center gap-1.5 text-left hover:underline"
-                        >
-                          <span className="flex-shrink-0 text-tertiary">{item.identifier}</span>
-                          <span className="truncate text-primary">{item.name}</span>
-                        </button>
-                      </td>
-                      <td className="px-2 py-1.5 whitespace-nowrap text-tertiary">
-                        {projectsById.get(item.project_id)?.name}
-                      </td>
-                      <td className="px-2 py-1.5 whitespace-nowrap">
-                        <span className="flex items-center gap-1.5">
-                          <span className="size-2 rounded-full" style={{ backgroundColor: item.state.color }} />
-                          {item.state.name}
-                        </span>
-                      </td>
-                      <td className="px-3 py-1.5 text-right whitespace-nowrap text-tertiary">
-                        {shortDate(item.start_date)} →{" "}
-                        <span className={overdue ? "text-danger-primary" : ""}>{shortDate(item.target_date)}</span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </section>
+        <WorkloadPanel
+          key={`${selected.memberId}_${selected.bucketKey}`}
+          workspaceSlug={workspaceSlug}
+          memberId={selected.memberId}
+          memberName={name(selected.memberId)}
+          title={
+            selected.bucketKey === UNDATED
+              ? "Open work items with no start or due date"
+              : selectedBucket
+                ? bucketTitle(unit, selectedBucket)
+                : ""
+          }
+          doing={selectedItems}
+          leading={selectedLeading}
+          projects={everything?.projects ?? data?.projects ?? []}
+          defaultStart={selectedBucket ? defaultStartFor(selectedBucket, today) : null}
+          today={today}
+          onClose={() => setSelected(null)}
+          onChanged={() => Promise.all([mutate(), mutateEverything()])}
+        />
       )}
     </div>
   );

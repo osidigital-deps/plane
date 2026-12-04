@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Team workload across the workspace (fork feature): every open work item assigned to each member, in every
-project the viewer can see, so the web app can draw who is busy or free on each day, week or month."""
+"""Team workload across the workspace (fork feature): every open work item each member is doing (assigned) or
+leading, in every project the viewer can see, so the web app can draw who is busy or free on each day, week or
+month, tick items off and add new ones for a person."""
 
 # Python imports
 from collections import defaultdict
@@ -15,7 +16,7 @@ from rest_framework.response import Response
 # Module imports
 from . import BaseAPIView
 from plane.app.permissions import ROLE, allow_permission
-from plane.db.models import Issue, IssueAssignee, Project, ProjectMember, WorkspaceMember
+from plane.db.models import Issue, IssueAssignee, Project, ProjectMember, State, WorkspaceMember
 from plane.db.models.state import ON_HOLD_STATE_NAME
 
 ADMIN_ROLE = 20
@@ -40,8 +41,9 @@ def visible_projects(user, slug):
 
 class WorkloadEndpoint(BaseAPIView):
     """
-    GET ?projects=<id,id>  -> members of the workspace and the open work items assigned to them.
-    Done, cancelled and on-hold work items are left out: they are not taking anyone's time.
+    GET ?projects=<id,id>  -> members of the workspace and the open work items they are assigned to or lead.
+    Done, cancelled and on-hold work items are left out: they are not taking anyone's time. Each project comes
+    with the state that ticks an item off (its first "completed" state) and the people who can be given work.
     """
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -80,7 +82,7 @@ class WorkloadEndpoint(BaseAPIView):
 
         items = []
         for issue in issues:
-            if not assignees.get(issue["id"]):
+            if not assignees.get(issue["id"]) and not issue["lead_id"]:
                 continue
             items.append(
                 {
@@ -101,13 +103,37 @@ class WorkloadEndpoint(BaseAPIView):
                 }
             )
 
-        members = WorkspaceMember.objects.filter(
-            workspace__slug=slug, is_active=True, role__gte=MEMBER_ROLE, member__is_bot=False
-        ).values_list("member_id", flat=True)
+        members = [
+            row.member
+            for row in WorkspaceMember.objects.filter(
+                workspace__slug=slug, is_active=True, role__gte=MEMBER_ROLE, member__is_bot=False
+            ).select_related("member", "member__avatar_asset")
+        ]
+        done_states = {}
+        for state in State.objects.filter(project_id__in=project_ids, group="completed").order_by("sequence"):
+            done_states.setdefault(state.project_id, str(state.id))
+        project_members = defaultdict(list)
+        for project_id, member_id in ProjectMember.objects.filter(
+            project_id__in=project_ids, is_active=True, role__gte=MEMBER_ROLE
+        ).values_list("project_id", "member_id"):
+            project_members[project_id].append(str(member_id))
         return Response(
             {
-                "projects": [{**row, "id": str(row["id"])} for row in project_rows],
-                "member_ids": [str(member) for member in members],
+                "projects": [
+                    {
+                        **row,
+                        "id": str(row["id"]),
+                        "done_state_id": done_states.get(row["id"]),
+                        "member_ids": project_members[row["id"]],
+                    }
+                    for row in project_rows
+                ],
+                "member_ids": [str(member.id) for member in members],
+                # the web app's member cache can miss people who just joined (e.g. a project moved in)
+                "members": [
+                    {"id": str(member.id), "display_name": member.display_name, "avatar_url": member.avatar_url}
+                    for member in members
+                ],
                 "items": items,
             },
             status=status.HTTP_200_OK,

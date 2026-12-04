@@ -10,11 +10,15 @@ import {
   addMonths,
   buildBuckets,
   computeLoad,
+  defaultStartFor,
+  explainCell,
+  groupBuckets,
   itemSpan,
   loadLevel,
   mondayOf,
   shiftStart,
   viewStart,
+  weekBand,
   workingDaysBetween,
 } from "./workload-utils";
 
@@ -119,5 +123,54 @@ describe("computeLoad", () => {
 describe("loadLevel", () => {
   it("bins load into six levels", () => {
     expect([0, 0.4, 1, 1.5, 3, 4.5, 7].map(loadLevel)).toEqual([0, 1, 1, 2, 3, 4, 5]);
+  });
+});
+
+describe("headers and explanations", () => {
+  it("groups weeks under the month of their Thursday and days under their month", () => {
+    const weeks = groupBuckets("week", buildBuckets("week", "2026-11-23", 3));
+    expect(weeks.map((g) => [g.key, g.span])).toEqual([
+      ["2026-11", 1],
+      ["2026-12", 2],
+    ]);
+    const days = groupBuckets("day", buildBuckets("day", "2026-11-29", 4));
+    expect(days.map((g) => [g.key, g.span])).toEqual([
+      ["2026-11", 2],
+      ["2026-12", 2],
+    ]);
+    expect(groupBuckets("month", buildBuckets("month", "2026-11-01", 3)).map((g) => g.label)).toEqual(["2026", "2027"]);
+  });
+
+  it("alternates week bands and explains a part-week number", () => {
+    expect(weekBand("2026-11-30")).toBe(weekBand("2026-12-06"));
+    expect(weekBand("2026-11-30")).not.toBe(weekBand("2026-12-07"));
+    const [week] = buildBuckets("week", "2026-12-07", 1);
+    const cell = computeLoad([item("a", "2026-12-07", "2026-12-08", ["p"])], ["p"], [week], "2026-12-01").p.cells[
+      week.key
+    ];
+    expect(cell.load).toBeCloseTo(0.4);
+    expect(explainCell("week", cell, week)).toBe("1 work item for 2 of 5 working days → 0.4 on average");
+  });
+});
+
+describe("adding from a column", () => {
+  it("starts on the day, today, or the first working day", () => {
+    const [day] = buildBuckets("day", "2026-12-05", 1);
+    expect(defaultStartFor(day, "2026-12-01")).toBe("2026-12-05");
+    const [week] = buildBuckets("week", "2026-11-30", 1);
+    expect(defaultStartFor(week, "2026-12-02")).toBe("2026-12-02");
+    expect(defaultStartFor(week, "2026-12-05")).toBe("2026-12-06"); // Saturday rolls on, capped at the week end
+    const [later] = buildBuckets("month", "2027-05-01", 1);
+    expect(defaultStartFor(later, "2026-12-02")).toBe("2027-05-03");
+  });
+
+  it("keeps items a person only leads out of their load", () => {
+    const [week] = buildBuckets("week", "2026-11-30", 1);
+    const led = { ...item("l", "2026-11-30", "2026-12-04", []), lead_id: "p" };
+    const both = { ...item("b", "2026-11-30", "2026-12-04", ["p"]), lead_id: "p" };
+    const cell = computeLoad([led, both], ["p"], [week], "2026-12-01").p.cells[week.key];
+    expect(cell.load).toBe(1);
+    expect(cell.itemIds).toEqual(["b"]);
+    expect(cell.ledIds).toEqual(["l"]);
   });
 });

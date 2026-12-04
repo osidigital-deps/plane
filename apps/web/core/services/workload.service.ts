@@ -10,9 +10,20 @@ import { APIService } from "@/services/api.service";
 // types
 import type { TWorkloadItem } from "@/components/workload/workload-utils";
 
-export type TWorkload = {
-  projects: { id: string; identifier: string; name: string }[];
+export type TWorkloadProject = {
+  id: string;
+  identifier: string;
+  name: string;
+  /** the state that ticks an item off: the project's first "completed" state */
+  done_state_id: string | null;
+  /** people who can be given work in the project */
   member_ids: string[];
+};
+
+export type TWorkload = {
+  projects: TWorkloadProject[];
+  member_ids: string[];
+  members: { id: string; display_name: string; avatar_url: string | null }[];
   items: TWorkloadItem[];
 };
 

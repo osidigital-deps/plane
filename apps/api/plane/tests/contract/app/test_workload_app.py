@@ -73,3 +73,22 @@ class TestWorkload:
         body = client.get(f"/api/workspaces/{workspace.slug}/workload/").json()
         assert [row["identifier"] for row in body["projects"]] == ["ALP"]
         assert len(body["items"]) == 1
+
+
+@pytest.mark.contract
+class TestWorkloadLeadsAndActions:
+    @pytest.mark.django_db
+    def test_led_items_done_state_and_member_names(self, session_client, workspace, create_user, member):
+        alpha, states = _project(workspace, "ALP", [(create_user, 20), (member, 15)])
+        led_only = _issue(alpha, states["unstarted"], [], lead=member, target_date=date(2026, 12, 4))
+        _issue(alpha, states["unstarted"], [])  # nobody on it at all
+
+        body = session_client.get(f"/api/workspaces/{workspace.slug}/workload/").json()
+        items = {item["id"]: item for item in body["items"]}
+        assert set(items) == {str(led_only.id)}
+        assert items[str(led_only.id)]["lead_id"] == str(member.id) and items[str(led_only.id)]["assignee_ids"] == []
+        (project,) = body["projects"]
+        assert project["done_state_id"] == str(states["completed"].id)
+        assert set(project["member_ids"]) == {str(create_user.id), str(member.id)}
+        names = {row["id"]: row["display_name"] for row in body["members"]}
+        assert names[str(member.id)] == member.display_name

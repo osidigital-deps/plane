@@ -29,7 +29,14 @@ export type TBucket = {
   workingDays: number;
 };
 
-export type TCell = { load: number; itemIds: string[] };
+export type TCell = {
+  load: number;
+  itemIds: string[];
+  /** working days of work in the column, summed over its items (load = itemDays / the column's working days) */
+  itemDays: number;
+  /** work items the person leads (oversees) without being assigned; not counted in the load */
+  ledIds: string[];
+};
 
 export type TMemberLoad = {
   cells: Record<string, TCell>;
@@ -137,11 +144,19 @@ export const computeLoad = (
   for (const memberId of memberIds) {
     result[memberId] = { cells: {}, undatedIds: [], average: 0 };
     sums[memberId] = {};
-    for (const bucket of buckets) result[memberId].cells[bucket.key] = { load: 0, itemIds: [] };
+    for (const bucket of buckets)
+      result[memberId].cells[bucket.key] = { load: 0, itemIds: [], itemDays: 0, ledIds: [] };
   }
   for (const item of items) {
     const span = itemSpan(item, today);
     const people = item.assignee_ids.filter((id) => result[id]);
+    // the lead oversees it; when they are not also doing it, it shows apart and adds no load
+    const lead = item.lead_id && result[item.lead_id] && !people.includes(item.lead_id) ? item.lead_id : null;
+    if (span && lead) {
+      for (const bucket of buckets) {
+        if (span.start <= bucket.end && span.end >= bucket.start) result[lead].cells[bucket.key].ledIds.push(item.id);
+      }
+    }
     if (people.length === 0) continue;
     if (!span) {
       for (const id of people) result[id].undatedIds.push(item.id);
@@ -167,12 +182,22 @@ export const computeLoad = (
     for (const bucket of buckets) {
       const sum = sums[memberId][bucket.key] ?? 0;
       result[memberId].cells[bucket.key].load = sum / Math.max(1, bucket.workingDays);
+      result[memberId].cells[bucket.key].itemDays = sum;
       total += sum;
       workingDays += bucket.workingDays;
     }
     result[memberId].average = total / Math.max(1, workingDays);
   }
   return result;
+};
+
+/** The day a task added from a column starts: that day in the day view, otherwise today when the column
+ * holds it, else the column's first working day (weekends roll forward to Monday). */
+export const defaultStartFor = (bucket: TBucket, today: string): string => {
+  let day = bucket.start <= today && today <= bucket.end ? today : bucket.start;
+  if (bucket.start === bucket.end) return day;
+  while (!isWorkingDay(day) && day < bucket.end) day = addDays(day, 1);
+  return day;
 };
 
 /** Heat level 0 (free) to 5 (6 or more things at once). */
@@ -201,6 +226,49 @@ export const formatLoad = (load: number): string => {
   if (load <= 0) return "";
   const rounded = Math.round(load * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+};
+
+/** The header band above the columns: months over days and weeks, years over months. */
+export const groupBuckets = (
+  unit: TWorkloadUnit,
+  buckets: TBucket[]
+): { key: string; label: string; span: number }[] => {
+  const groups: { key: string; label: string; span: number }[] = [];
+  for (const bucket of buckets) {
+    // a week sits in the month of its Thursday, so a week starting 30 Nov counts as December
+    const anchor = unit === "week" ? addDays(bucket.start, 3) : bucket.start;
+    const key = unit === "month" ? anchor.slice(0, 4) : anchor.slice(0, 7);
+    const last = groups[groups.length - 1];
+    if (last?.key === key) last.span += 1;
+    else
+      groups.push({
+        key,
+        span: 1,
+        label:
+          unit === "month"
+            ? key
+            : toDate(`${key}-01`).toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" }),
+      });
+  }
+  return groups;
+};
+
+/** Alternating band for the weeks of the day view (0 or 1), so each Monday-to-Sunday reads as a block. */
+export const weekBand = (iso: string): number => {
+  const weeks = Math.floor((toDate(mondayOf(iso)).getTime() - toDate("2024-01-01").getTime()) / (7 * 86_400_000));
+  return ((weeks % 2) + 2) % 2;
+};
+
+/** How a cell's number came about, in words: "1 work item for 2 of 5 working days". */
+export const explainCell = (unit: TWorkloadUnit, cell: TCell, bucket: TBucket): string => {
+  const items = cell.itemIds.length;
+  if (!items) return "Free";
+  const noun = `${items} work ${items === 1 ? "item" : "items"}`;
+  if (unit === "day") return `${noun} in parallel`;
+  const days = Math.round(cell.itemDays * 10) / 10;
+  const working = bucket.workingDays;
+  if (items === 1) return `${noun} for ${days} of ${working} working days → ${formatLoad(cell.load)} on average`;
+  return `${noun}, ${days} days of work over ${working} working days → ${formatLoad(cell.load)} on average`;
 };
 
 export const bucketLabel = (unit: TWorkloadUnit, bucket: TBucket): string => {
