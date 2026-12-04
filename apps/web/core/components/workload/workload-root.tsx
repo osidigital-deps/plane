@@ -416,10 +416,11 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
               ? "The busiest day of the week; the bars under the number are Mon to Fri."
               : "The busiest day of the month."}{" "}
           Counts work items a person is assigned to, from start to due date; finished ones from start to the day they
-          were done (last 12 months). Cancelled and on-hold items don&apos;t count. Overdue work counts until today and
-          turns the cell red, darker the longer it is missed; work finished late stays red up to the day it was done.
-          Work finished on or before its due date turns the day it was done green, darker the earlier. Work they lead
-          but aren&apos;t doing is counted apart. Click a cell to tick items off or add a task.
+          were done (last 12 months), unless they never had a start or due date. Cancelled and on-hold items don&apos;t
+          count. Overdue work counts until today and turns the cell red, darker the longer it is missed; work finished
+          late stays red up to the day it was done. Work finished on or before its due date turns the day it was done
+          green, darker the earlier. Work they lead but aren&apos;t doing is counted apart. Click a cell to tick items
+          off or add a task.
         </span>
       </div>
 
@@ -646,6 +647,11 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
             <div className="text-caption-sm-medium text-primary">{name(hover.memberId)}</div>
             <div className="text-tertiary">{bucketTitle(unit, hoverBucket)}</div>
             <div className="mt-1 text-secondary">{explainCell(unit, hoverCell, hoverBucket)}</div>
+            {hoverCell.closedUndatedIds.length > 0 && (
+              <div className="text-tertiary">
+                and {hoverCell.closedUndatedIds.length} closed with no dates (not counted)
+              </div>
+            )}
             {hoverCell.lateIds.length > 0 && <div className="text-danger-primary">{explainLate(hoverCell)}</div>}
             {hoverCell.onTimeIds.length > 0 && <div className="text-success-primary">{explainEarly(hoverCell)}</div>}
             {hoverCell.ledIds.length > 0 && (

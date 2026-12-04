@@ -270,6 +270,24 @@ describe("finished work", () => {
     expect(explainLate(cells[2])).toBe("1 done late · up to 9 working days late");
   });
 
+  it("adds no load for work closed without ever having dates, but notes it", () => {
+    const days = buildBuckets("day", "2026-11-09", 3);
+    const load = computeLoad(
+      [
+        ...Array.from({ length: 5 }, (_, i) => done(`batch-${i}`, null, null, "2026-11-10")),
+        done("planned", "2026-11-09", "2026-11-11", "2026-11-10"),
+      ],
+      ["ann"],
+      days,
+      TODAY
+    );
+    const cell = load.ann.cells["2026-11-10"];
+    expect(cell.peak).toBe(1); // only the planned one
+    expect(cell.itemIds).toEqual(["planned"]);
+    expect(cell.closedUndatedIds).toHaveLength(5);
+    expect(load.ann.undatedIds).toEqual([]); // "no dates" stays about open work
+  });
+
   it("is history: not on anyone's plate today, and needs no lead", () => {
     const finishedToday = { ...done("t", "2026-12-01", "2026-12-04", TODAY), lead_id: "bob" };
     const load = computeLoad([finishedToday], ["ann", "bob"], buildBuckets("week", "2026-11-30", 1), TODAY);

@@ -60,6 +60,8 @@ export type TCell = {
   onTimeIds: string[];
   /** the most working days early among them (0 = finished on the due date) */
   earlyBy: number;
+  /** work items closed in this column that never had a start or due date: no planned span, so no load */
+  closedUndatedIds: string[];
 };
 
 export type TMemberLoad = {
@@ -212,6 +214,7 @@ export const computeLoad = (
         doneLateIds: [],
         onTimeIds: [],
         earlyBy: 0,
+        closedUndatedIds: [],
       };
     }
   }
@@ -239,6 +242,15 @@ export const computeLoad = (
       }
     }
     if (people.length === 0) continue;
+    // finished without ever having a start or due date (often a batch closed in one go): there was no plan
+    // to count it against, so it adds no load; the column it was closed in only notes it
+    if (doneOn && !item.start_date && !item.target_date) {
+      for (const bucket of buckets) {
+        if (doneOn < bucket.start || doneOn > bucket.end) continue;
+        for (const id of people) result[id].cells[bucket.key].closedUndatedIds.push(item.id);
+      }
+      continue;
+    }
     if (!span) {
       for (const id of people) result[id].undatedIds.push(item.id);
       continue;
