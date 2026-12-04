@@ -47,11 +47,11 @@ import {
   barStatus,
   buildRows,
   clampColumnWidth,
+  clampSheetWidth,
   epicRoots,
   fromDay,
   idsBetween,
   isWeekend,
-  fitColumnsToWidth,
   matchesReviewerFilter,
   resolveColumnWidths,
   reviewerIdsOf,
@@ -118,11 +118,19 @@ const COLUMNS = [
   { key: "days", label: "Days", width: 52 },
 ] as const;
 type TColumnKey = (typeof COLUMNS)[number]["key"];
-const COLUMN_KEYS = COLUMNS.map((column) => column.key);
 // how much of the timeline stays in view when the sheet is dragged wider
-const MIN_TIMELINE_WIDTH = 120;
+/** Shifts the sheet's columns left by however far the sheet is scrolled sideways (set on the scroll area).
+ * A margin, not a transform: a transform would trap the state dropdown's fixed-position list. */
+const SHEET_SHIFT = "calc(var(--sheet-x, 0px) * -1)";
 
-type TPrefs = { levels: TPlannerGroupKey[]; zoom: TZoom; hideDone: boolean; widths?: Record<string, number> };
+type TPrefs = {
+  levels: TPlannerGroupKey[];
+  zoom: TZoom;
+  hideDone: boolean;
+  widths?: Record<string, number>;
+  /** how much of the sheet shows, set by the divider; unset shows every column */
+  sheetWidth?: number;
+};
 const DEFAULT_PREFS: TPrefs = { levels: ["lead", "assignee"], zoom: "week", hideDone: false };
 
 const prefsKey = (projectId: string) => `plane-planner-prefs-${projectId}`;
@@ -246,6 +254,37 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   ) as Record<TColumnKey, number>;
   const gridWidth = COLUMNS.reduce((sum, column) => sum + widths[column.key], 0);
 
+  // the sheet is a window onto its columns: the divider sets how much shows, the rest scrolls sideways
+  const [viewWidth, setViewWidth] = useState(0);
+  const [liveSheet, setLiveSheet] = useState<number | null>(null);
+  const sheetWidth = clampSheetWidth(liveSheet ?? prefs.sheetWidth ?? gridWidth, gridWidth, viewWidth);
+  const sheetBarRef = useRef<HTMLDivElement>(null);
+  /** copy the sheet's sideways scroll (kept by its scrollbar) onto the rows, without re-rendering them */
+  const syncSheetScroll = useCallback(() => {
+    scrollRef.current?.style.setProperty("--sheet-x", `${sheetBarRef.current?.scrollLeft ?? 0}px`);
+  }, []);
+  useEffect(() => {
+    const area = scrollRef.current;
+    if (!area) return;
+    const resize = new ResizeObserver(([entry]) => setViewWidth(entry.contentRect.width));
+    resize.observe(area);
+    // sideways scrolling over the sheet moves the sheet; over the timeline, the timeline (natively)
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest("[data-sheet]")) return;
+      const sideways = event.shiftKey ? event.deltaX || event.deltaY : event.deltaX;
+      if (!sideways || (!event.shiftKey && Math.abs(event.deltaX) <= Math.abs(event.deltaY))) return;
+      event.preventDefault();
+      if (sheetBarRef.current) sheetBarRef.current.scrollLeft += sideways;
+    };
+    area.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      resize.disconnect();
+      area.removeEventListener("wheel", onWheel);
+    };
+  }, []);
+  // a narrower or wider sheet can change how far it may scroll
+  useEffect(syncSheetScroll, [sheetWidth, gridWidth, syncSheetScroll]);
+
   /** Drag to change column widths; `next` turns the distance moved into new widths. */
   const startWidthDrag = (
     event: ReactPointerEvent<HTMLDivElement>,
@@ -277,14 +316,31 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   const startColumnResize = (key: TColumnKey, event: ReactPointerEvent<HTMLDivElement>) =>
     startWidthDrag(event, (base, dx) => ({ ...base, [key]: clampColumnWidth(base[key] + dx) }));
 
-  // the divider between the sheet and the timeline: the work item column takes the change first;
-  // always leave some of the timeline showing
+  // the divider between the sheet and the timeline: shows more or less of the sheet; columns keep their
+  // widths and the ones that don't fit are cut off on the right, a sideways scroll away
   const startSheetResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const visible = scrollRef.current?.clientWidth ?? window.innerWidth;
-    startWidthDrag(event, (base, dx) => {
-      const current = COLUMN_KEYS.reduce((sum, key) => sum + base[key], 0);
-      return fitColumnsToWidth(base, COLUMN_KEYS, Math.min(visible - MIN_TIMELINE_WIDTH, current + dx), "name");
-    });
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const base = sheetWidth;
+    let latest = base;
+    const onMove = (moveEvent: PointerEvent) => {
+      latest = clampSheetWidth(base + moveEvent.clientX - startX, gridWidth, viewWidth);
+      setLiveSheet(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setLiveSheet(null);
+      // dragged out to show every column: follow the columns from now on
+      updatePrefs({ sheetWidth: latest >= gridWidth ? undefined : latest });
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
   };
 
   const resetColumnWidth = (key: TColumnKey) => {
@@ -823,32 +879,35 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
         >
           {isLoading && !issues && <p className="p-4 text-body-sm-regular text-tertiary">Loading work items...</p>}
           {issues && (
-            <div style={{ width: gridWidth + timelineWidth }} className="relative">
+            <div style={{ width: sheetWidth + timelineWidth }} className="relative">
               {/* header */}
               <div className="sticky top-0 z-20 flex bg-surface-1" style={{ height: HEADER_HEIGHT }}>
                 <div
-                  className="sticky left-0 z-30 flex items-end border-r border-b border-subtle bg-surface-1"
-                  style={{ width: gridWidth }}
+                  data-sheet
+                  className="sticky left-0 z-30 overflow-hidden border-r border-b border-subtle bg-surface-1"
+                  style={{ width: sheetWidth }}
                 >
-                  {COLUMNS.map((column) => (
-                    <div
-                      key={column.key}
-                      className="relative flex-shrink-0 truncate px-2 pb-1.5 text-caption-sm-medium text-tertiary"
-                      style={{ width: widths[column.key] }}
-                    >
-                      {column.label}
-                      {/* drag to resize, double-click to reset */}
+                  <div className="flex h-full items-end" style={{ width: gridWidth, marginLeft: SHEET_SHIFT }}>
+                    {COLUMNS.map((column) => (
                       <div
-                        role="separator"
-                        aria-orientation="vertical"
-                        aria-label={`Resize ${column.label} column`}
-                        title="Drag to resize, double-click to reset"
-                        onPointerDown={(event) => startColumnResize(column.key, event)}
-                        onDoubleClick={() => resetColumnWidth(column.key)}
-                        className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize hover:bg-accent-primary/40"
-                      />
-                    </div>
-                  ))}
+                        key={column.key}
+                        className="relative flex-shrink-0 truncate px-2 pb-1.5 text-caption-sm-medium text-tertiary"
+                        style={{ width: widths[column.key] }}
+                      >
+                        {column.label}
+                        {/* drag to resize, double-click to reset */}
+                        <div
+                          role="separator"
+                          aria-orientation="vertical"
+                          aria-label={`Resize ${column.label} column`}
+                          title="Drag to resize, double-click to reset"
+                          onPointerDown={(event) => startColumnResize(column.key, event)}
+                          onDoubleClick={() => resetColumnWidth(column.key)}
+                          className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize hover:bg-accent-primary/40"
+                        />
+                      </div>
+                    ))}
+                  </div>
                 </div>
                 <div className="relative border-b border-subtle" style={{ width: timelineWidth }}>
                   {monthMarks.map((mark) => (
@@ -877,7 +936,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
               {/* body background: weekends + today line */}
               <div
                 className="pointer-events-none absolute"
-                style={{ left: gridWidth, top: HEADER_HEIGHT, width: timelineWidth, height: rows.length * ROW_HEIGHT }}
+                style={{ left: sheetWidth, top: HEADER_HEIGHT, width: timelineWidth, height: rows.length * ROW_HEIGHT }}
               >
                 {prefs.zoom === "day" &&
                   Array.from({ length: totalDays }, (_, i) => rangeStart + i)
@@ -912,39 +971,44 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                   return (
                     <div key={row.key} className="group/header flex" style={{ height: ROW_HEIGHT }}>
                       <div
-                        className={`sticky left-0 z-10 flex items-center gap-2 border-r border-b border-subtle bg-layer-1 pr-2 text-primary ${
-                          isTop ? "text-body-xs-semibold" : "text-body-xs-medium"
-                        }`}
-                        style={{
-                          width: gridWidth,
-                          paddingLeft: 8 + row.depth * 16,
-                          boxShadow: edge,
-                          backgroundImage: isTop ? tint : undefined,
-                        }}
+                        data-sheet
+                        className="sticky left-0 z-10 overflow-hidden border-r border-b border-subtle bg-layer-1"
+                        style={{ width: sheetWidth, boxShadow: edge, backgroundImage: isTop ? tint : undefined }}
                       >
-                        <GroupCheckbox
-                          ids={row.issueIds}
-                          selected={selected}
-                          onToggle={() => setSelected((current) => toggleMany(current, row.issueIds))}
-                        />
-                        <button
-                          type="button"
-                          aria-label={row.collapsed ? "Expand group" : "Collapse group"}
-                          aria-expanded={!row.collapsed}
-                          onClick={() => toggleGroup(row.key)}
-                          className="flex size-5 items-center justify-center rounded-sm hover:bg-layer-2"
+                        <div
+                          className={`flex h-full items-center gap-2 pr-2 text-primary ${
+                            isTop ? "text-body-xs-semibold" : "text-body-xs-medium"
+                          }`}
+                          style={{ width: gridWidth, marginLeft: SHEET_SHIFT, paddingLeft: 8 + row.depth * 16 }}
                         >
-                          {row.collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-                        </button>
-                        <span className="min-w-0 truncate">{renderGroupLabel(row)}</span>
-                        <span className="text-caption-sm-regular text-tertiary">{rollup.total}</span>
-                        <span className="ml-auto flex items-center gap-2 text-caption-sm-regular text-tertiary">
-                          {rollup.late > 0 && <span className="text-danger-primary">{rollup.late} late</span>}
-                          {rollup.onHold > 0 && (
-                            <span style={{ color: BAR_STYLE.on_hold.fill }}>{rollup.onHold} held</span>
-                          )}
-                          <span title="Done">{progress}%</span>
-                        </span>
+                          <GroupCheckbox
+                            ids={row.issueIds}
+                            selected={selected}
+                            onToggle={() => setSelected((current) => toggleMany(current, row.issueIds))}
+                          />
+                          <button
+                            type="button"
+                            aria-label={row.collapsed ? "Expand group" : "Collapse group"}
+                            aria-expanded={!row.collapsed}
+                            onClick={() => toggleGroup(row.key)}
+                            className="flex size-5 items-center justify-center rounded-sm hover:bg-layer-2"
+                          >
+                            {row.collapsed ? (
+                              <ChevronRight className="size-3.5" />
+                            ) : (
+                              <ChevronDown className="size-3.5" />
+                            )}
+                          </button>
+                          <span className="min-w-0 truncate">{renderGroupLabel(row)}</span>
+                          <span className="text-caption-sm-regular text-tertiary">{rollup.total}</span>
+                          <span className="ml-auto flex items-center gap-2 text-caption-sm-regular text-tertiary">
+                            {rollup.late > 0 && <span className="text-danger-primary">{rollup.late} late</span>}
+                            {rollup.onHold > 0 && (
+                              <span style={{ color: BAR_STYLE.on_hold.fill }}>{rollup.onHold} held</span>
+                            )}
+                            <span title="Done">{progress}%</span>
+                          </span>
+                        </div>
                       </div>
                       <div
                         className="relative border-b border-subtle bg-layer-1/50"
@@ -989,146 +1053,151 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                   <div key={row.key} className="group flex" style={{ height: ROW_HEIGHT }}>
                     {/* sheet cells */}
                     <div
-                      className="sticky left-0 z-10 flex items-center border-r border-b border-subtle bg-surface-1 group-hover:bg-layer-1 focus-within:z-[15] hover:z-[15]"
+                      data-sheet
+                      className="sticky left-0 z-10 overflow-hidden border-r border-b border-subtle bg-surface-1 group-hover:bg-layer-1 focus-within:z-[15] hover:z-[15]"
                       style={{
-                        width: gridWidth,
+                        width: sheetWidth,
                         boxShadow: edge,
                         backgroundImage: isSelected
                           ? "linear-gradient(rgba(62,99,221,.14), rgba(62,99,221,.14))"
                           : undefined,
                       }}
                     >
-                      <div
-                        className="flex min-w-0 items-center gap-1.5 px-2"
-                        style={{ width: widths.name, paddingLeft: 8 + row.depth * 16 }}
-                      >
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${project?.identifier}-${issue.sequence_id}`}
-                          checked={isSelected}
-                          onChange={() => undefined}
-                          onClick={(event) => onRowCheck(issue.id, event.shiftKey)}
-                          className={`size-3.5 flex-shrink-0 cursor-pointer accent-[#3E63DD] ${
-                            selected.size > 0 ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"
-                          }`}
-                        />
-                        <span className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: style.fill }} />
-                        <button
-                          type="button"
-                          onClick={() => openIssue(issue)}
-                          className="min-w-0 truncate text-left text-body-xs-regular text-primary hover:underline"
-                          title={issue.name}
+                      <div className="flex h-full items-center" style={{ width: gridWidth, marginLeft: SHEET_SHIFT }}>
+                        <div
+                          className="flex min-w-0 items-center gap-1.5 px-2"
+                          style={{ width: widths.name, paddingLeft: 8 + row.depth * 16 }}
                         >
-                          <span className="text-tertiary">
-                            {project?.identifier}-{issue.sequence_id}
-                          </span>{" "}
-                          {issue.name}
-                        </button>
-                      </div>
-                      <div style={{ width: widths.lead }} className="px-1">
-                        <MemberDropdown
-                          value={issue.lead_id ?? null}
-                          onChange={(value) => void patchIssue(issue.id, { lead_id: value })}
-                          projectId={projectId}
-                          multiple={false}
-                          showUserDetails
-                          placeholder="Lead"
-                          buttonVariant="transparent-with-text"
-                          buttonClassName="text-caption-sm-regular"
-                          buttonContainerClassName="w-full text-left"
-                          renderByDefault={false}
-                        />
-                      </div>
-                      <div style={{ width: widths.reviewer }} className="px-1">
-                        <MemberDropdown
-                          value={issue.reviewer_id ?? null}
-                          onChange={(value) => void patchIssue(issue.id, { reviewer_id: value })}
-                          projectId={projectId}
-                          multiple={false}
-                          showUserDetails
-                          placeholder="Reviewer"
-                          buttonVariant="transparent-with-text"
-                          buttonClassName="text-caption-sm-regular"
-                          buttonContainerClassName="w-full text-left"
-                          renderByDefault={false}
-                        />
-                      </div>
-                      <div style={{ width: widths.assignees }} className="px-1">
-                        <MemberDropdown
-                          value={issue.assignee_ids ?? []}
-                          onChange={(value) => void patchIssue(issue.id, { assignee_ids: value })}
-                          projectId={projectId}
-                          multiple
-                          placeholder="Assign"
-                          buttonVariant={
-                            issue.assignee_ids?.length > 1 ? "transparent-without-text" : "transparent-with-text"
-                          }
-                          buttonClassName="text-caption-sm-regular"
-                          buttonContainerClassName="w-full text-left"
-                          renderByDefault={false}
-                        />
-                      </div>
-                      <div style={{ width: widths.state }} className="px-1">
-                        <StateDropdown
-                          value={issue.state_id ?? undefined}
-                          onChange={(value) => void patchIssue(issue.id, { state_id: value })}
-                          projectId={projectId}
-                          buttonVariant="transparent-with-text"
-                          buttonClassName="text-caption-sm-regular"
-                          buttonContainerClassName="w-full text-left"
-                          renderByDefault={false}
-                        />
-                      </div>
-                      <div style={{ width: widths.start }} className="px-1">
-                        <DateDropdown
-                          value={start === null ? null : fromDay(start)}
-                          onChange={(value) =>
-                            void patchIssue(issue.id, { start_date: value ? fromDay(toDay(localIso(value))!) : null })
-                          }
-                          maxDate={end !== null ? new Date(`${fromDay(end)}T00:00:00`) : undefined}
-                          placeholder="Start"
-                          buttonVariant="transparent-with-text"
-                          buttonClassName="text-caption-sm-regular"
-                          buttonContainerClassName="w-full text-left"
-                          renderByDefault={false}
-                        />
-                      </div>
-                      <div style={{ width: widths.due }} className="px-1">
-                        <DateDropdown
-                          value={end === null ? null : fromDay(end)}
-                          onChange={(value) =>
-                            void patchIssue(issue.id, { target_date: value ? fromDay(toDay(localIso(value))!) : null })
-                          }
-                          minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
-                          placeholder="Due"
-                          buttonVariant="transparent-with-text"
-                          buttonClassName={`text-caption-sm-regular ${status === "late" ? "text-danger-primary" : ""}`}
-                          buttonContainerClassName="w-full text-left"
-                          renderByDefault={false}
-                        />
-                      </div>
-                      <div style={{ width: widths.actual }} className="px-1">
-                        <DateDropdown
-                          value={issue.actual_end_date ?? null}
-                          onChange={(value) =>
-                            void patchIssue(issue.id, {
-                              actual_end_date: value ? fromDay(toDay(localIso(value))!) : null,
-                            })
-                          }
-                          minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
-                          placeholder="—"
-                          buttonVariant="transparent-with-text"
-                          buttonClassName={`text-caption-sm-regular ${finishedLate ? "text-danger-primary" : ""}`}
-                          buttonContainerClassName="w-full text-left"
-                          renderByDefault={false}
-                        />
-                      </div>
-                      <div
-                        style={{ width: widths.days }}
-                        className="px-2 text-right text-caption-sm-regular text-tertiary"
-                        title="Working days"
-                      >
-                        {days ?? "–"}
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${project?.identifier}-${issue.sequence_id}`}
+                            checked={isSelected}
+                            onChange={() => undefined}
+                            onClick={(event) => onRowCheck(issue.id, event.shiftKey)}
+                            className={`size-3.5 flex-shrink-0 cursor-pointer accent-[#3E63DD] ${
+                              selected.size > 0 ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+                            }`}
+                          />
+                          <span className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: style.fill }} />
+                          <button
+                            type="button"
+                            onClick={() => openIssue(issue)}
+                            className="min-w-0 truncate text-left text-body-xs-regular text-primary hover:underline"
+                            title={issue.name}
+                          >
+                            <span className="text-tertiary">
+                              {project?.identifier}-{issue.sequence_id}
+                            </span>{" "}
+                            {issue.name}
+                          </button>
+                        </div>
+                        <div style={{ width: widths.lead }} className="px-1">
+                          <MemberDropdown
+                            value={issue.lead_id ?? null}
+                            onChange={(value) => void patchIssue(issue.id, { lead_id: value })}
+                            projectId={projectId}
+                            multiple={false}
+                            showUserDetails
+                            placeholder="Lead"
+                            buttonVariant="transparent-with-text"
+                            buttonClassName="text-caption-sm-regular"
+                            buttonContainerClassName="w-full text-left"
+                            renderByDefault={false}
+                          />
+                        </div>
+                        <div style={{ width: widths.reviewer }} className="px-1">
+                          <MemberDropdown
+                            value={issue.reviewer_id ?? null}
+                            onChange={(value) => void patchIssue(issue.id, { reviewer_id: value })}
+                            projectId={projectId}
+                            multiple={false}
+                            showUserDetails
+                            placeholder="Reviewer"
+                            buttonVariant="transparent-with-text"
+                            buttonClassName="text-caption-sm-regular"
+                            buttonContainerClassName="w-full text-left"
+                            renderByDefault={false}
+                          />
+                        </div>
+                        <div style={{ width: widths.assignees }} className="px-1">
+                          <MemberDropdown
+                            value={issue.assignee_ids ?? []}
+                            onChange={(value) => void patchIssue(issue.id, { assignee_ids: value })}
+                            projectId={projectId}
+                            multiple
+                            placeholder="Assign"
+                            buttonVariant={
+                              issue.assignee_ids?.length > 1 ? "transparent-without-text" : "transparent-with-text"
+                            }
+                            buttonClassName="text-caption-sm-regular"
+                            buttonContainerClassName="w-full text-left"
+                            renderByDefault={false}
+                          />
+                        </div>
+                        <div style={{ width: widths.state }} className="px-1">
+                          <StateDropdown
+                            value={issue.state_id ?? undefined}
+                            onChange={(value) => void patchIssue(issue.id, { state_id: value })}
+                            projectId={projectId}
+                            buttonVariant="transparent-with-text"
+                            buttonClassName="text-caption-sm-regular"
+                            buttonContainerClassName="w-full text-left"
+                            renderByDefault={false}
+                          />
+                        </div>
+                        <div style={{ width: widths.start }} className="px-1">
+                          <DateDropdown
+                            value={start === null ? null : fromDay(start)}
+                            onChange={(value) =>
+                              void patchIssue(issue.id, { start_date: value ? fromDay(toDay(localIso(value))!) : null })
+                            }
+                            maxDate={end !== null ? new Date(`${fromDay(end)}T00:00:00`) : undefined}
+                            placeholder="Start"
+                            buttonVariant="transparent-with-text"
+                            buttonClassName="text-caption-sm-regular"
+                            buttonContainerClassName="w-full text-left"
+                            renderByDefault={false}
+                          />
+                        </div>
+                        <div style={{ width: widths.due }} className="px-1">
+                          <DateDropdown
+                            value={end === null ? null : fromDay(end)}
+                            onChange={(value) =>
+                              void patchIssue(issue.id, {
+                                target_date: value ? fromDay(toDay(localIso(value))!) : null,
+                              })
+                            }
+                            minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
+                            placeholder="Due"
+                            buttonVariant="transparent-with-text"
+                            buttonClassName={`text-caption-sm-regular ${status === "late" ? "text-danger-primary" : ""}`}
+                            buttonContainerClassName="w-full text-left"
+                            renderByDefault={false}
+                          />
+                        </div>
+                        <div style={{ width: widths.actual }} className="px-1">
+                          <DateDropdown
+                            value={issue.actual_end_date ?? null}
+                            onChange={(value) =>
+                              void patchIssue(issue.id, {
+                                actual_end_date: value ? fromDay(toDay(localIso(value))!) : null,
+                              })
+                            }
+                            minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
+                            placeholder="—"
+                            buttonVariant="transparent-with-text"
+                            buttonClassName={`text-caption-sm-regular ${finishedLate ? "text-danger-primary" : ""}`}
+                            buttonContainerClassName="w-full text-left"
+                            renderByDefault={false}
+                          />
+                        </div>
+                        <div
+                          style={{ width: widths.days }}
+                          className="px-2 text-right text-caption-sm-regular text-tertiary"
+                          title="Working days"
+                        >
+                          {days ?? "–"}
+                        </div>
                       </div>
                     </div>
 
@@ -1220,6 +1289,20 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                   </div>
                 );
               })}
+
+              {/* the sheet's own sideways scrollbar, pinned under it; trackpads and shift+wheel drive it too */}
+              <div
+                ref={sheetBarRef}
+                data-sheet
+                onScroll={syncSheetScroll}
+                aria-label="Scroll the sheet sideways"
+                className={`sticky bottom-0 left-0 z-30 overflow-x-auto overflow-y-hidden bg-surface-1 ${
+                  gridWidth > sheetWidth ? "border-t border-r border-subtle" : ""
+                }`}
+                style={{ width: sheetWidth, height: gridWidth > sheetWidth ? 12 : 0 }}
+              >
+                <div style={{ width: gridWidth, height: 1 }} />
+              </div>
             </div>
           )}
         </div>
@@ -1229,15 +1312,15 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
             role="separator"
             aria-orientation="vertical"
             aria-label="Resize the sheet and the timeline"
-            title="Drag to give the sheet or the timeline more room, double-click to reset"
+            title="Drag to show more or less of the sheet; double-click to reset the sheet and its columns"
             onPointerDown={startSheetResize}
-            onDoubleClick={() => updatePrefs({ widths: {} })}
+            onDoubleClick={() => updatePrefs({ widths: {}, sheetWidth: undefined })}
             className="group absolute top-0 bottom-0 z-40 w-2 -translate-x-1/2 cursor-col-resize"
-            style={{ left: gridWidth }}
+            style={{ left: sheetWidth }}
           >
             <div
               className={`mx-auto h-full w-0.5 transition-colors group-hover:bg-accent-primary ${
-                liveWidths ? "bg-accent-primary" : "bg-transparent"
+                liveWidths || liveSheet !== null ? "bg-accent-primary" : "bg-transparent"
               }`}
             />
           </div>

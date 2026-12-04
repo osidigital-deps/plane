@@ -12,6 +12,9 @@ import {
   barStatus,
   buildRows,
   clampColumnWidth,
+  clampSheetWidth,
+  MIN_SHEET_WIDTH,
+  MIN_TIMELINE_WIDTH,
   epicRoots,
   idsBetween,
   fromDay,
@@ -21,7 +24,6 @@ import {
   timelineRange,
   toDay,
   toggleMany,
-  fitColumnsToWidth,
   groupValues,
   matchesReviewerFilter,
   REVIEWING_ME,
@@ -348,29 +350,14 @@ describe("multi-select", () => {
   });
 });
 
-describe("fitColumnsToWidth", () => {
-  const keys = ["name", "lead", "state"];
-  const widths = { name: 300, lead: 120, state: 120 };
-  const sum = (w: Record<string, number>) => keys.reduce((total, key) => total + w[key], 0);
-
-  it("gives the change to the work item column first", () => {
-    expect(fitColumnsToWidth(widths, keys, 640, "name")).toEqual({ name: 400, lead: 120, state: 120 });
-    expect(fitColumnsToWidth(widths, keys, 440, "name")).toEqual({ name: 200, lead: 120, state: 120 });
-  });
-
-  it("shares the rest with the other columns once the work item column hits its limit", () => {
-    const narrow = fitColumnsToWidth(widths, keys, 200, "name");
-    expect(narrow.name).toBe(48);
-    expect(sum(narrow)).toBe(200);
-    expect(narrow.lead).toBe(narrow.state);
-    const wide = fitColumnsToWidth(widths, keys, 1000, "name");
-    expect(wide.name).toBe(640);
-    expect(sum(wide)).toBe(1000);
-  });
-
-  it("never goes below or above the column limits", () => {
-    expect(sum(fitColumnsToWidth(widths, keys, 10, "name"))).toBe(3 * 48);
-    expect(sum(fitColumnsToWidth(widths, keys, 99999, "name"))).toBe(3 * 640);
+describe("clampSheetWidth", () => {
+  it("shows at most every column and leaves some timeline", () => {
+    expect(clampSheetWidth(900, 1100, 2000)).toBe(900);
+    expect(clampSheetWidth(1500, 1100, 2000)).toBe(1100); // never wider than its columns
+    expect(clampSheetWidth(1100, 1100, 1000)).toBe(1000 - MIN_TIMELINE_WIDTH); // some timeline stays
+    expect(clampSheetWidth(50, 1100, 2000)).toBe(MIN_SHEET_WIDTH);
+    expect(clampSheetWidth(50, 150, 2000)).toBe(150); // fewer columns than the minimum
+    expect(clampSheetWidth(900, 1100, 0)).toBe(900); // area not measured yet
   });
 });
 
