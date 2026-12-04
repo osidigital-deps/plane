@@ -31,6 +31,7 @@ import {
   IssueArchivedAtActivity,
   IssueInboxActivity,
   IssueLeadActivity,
+  IssueMovedActivity,
   IssueHeldForActivity,
 } from "./actions";
 
@@ -68,6 +69,8 @@ export const IssueActivityItem = observer(function IssueActivityItem(props: TIss
       return <IssueLeadActivity {...componentDefaultProps} />;
     case "held_for":
       return <IssueHeldForActivity {...componentDefaultProps} />;
+    case "project":
+      return <IssueMovedActivity {...componentDefaultProps} />;
     case "priority":
       return <IssuePriorityActivity {...componentDefaultProps} showIssue={false} />;
     case "estimate_points":

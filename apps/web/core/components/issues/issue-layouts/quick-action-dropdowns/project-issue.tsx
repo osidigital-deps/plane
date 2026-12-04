@@ -21,6 +21,7 @@ import { useProjectState } from "@/hooks/store/use-project-state";
 import { useUserPermissions } from "@/hooks/store/user";
 // helper
 import { ArchiveIssueModal } from "../../archive-issue-modal";
+import { MoveWorkItemModal } from "../../move-work-item-modal";
 import { DeleteIssueModal } from "../../delete-issue-modal";
 import { CreateUpdateIssueModal } from "../../issue-modal/modal";
 import type { IQuickActionProps } from "../list/list-view-types";
@@ -47,6 +48,7 @@ export const ProjectIssueQuickActions = observer(function ProjectIssueQuickActio
   const [deleteIssueModal, setDeleteIssueModal] = useState(false);
   const [archiveIssueModal, setArchiveIssueModal] = useState(false);
   const [_, setDuplicateWorkItemModal] = useState(false);
+  const [moveWorkItemModal, setMoveWorkItemModal] = useState(false);
   // store hooks
   const { allowPermissions } = useUserPermissions();
   const { issuesFilter } = useIssues(EIssuesStoreType.PROJECT);
@@ -92,6 +94,7 @@ export const ProjectIssueQuickActions = observer(function ProjectIssueQuickActio
     setDeleteIssueModal,
     setArchiveIssueModal,
     setDuplicateWorkItemModal,
+    setMoveWorkItemModal,
     handleDelete,
     handleUpdate,
     handleArchive,
@@ -113,6 +116,13 @@ export const ProjectIssueQuickActions = observer(function ProjectIssueQuickActio
   return (
     <>
       {/* Modals */}
+      <MoveWorkItemModal
+        isOpen={moveWorkItemModal}
+        onClose={() => setMoveWorkItemModal(false)}
+        issue={issue}
+        workspaceSlug={workspaceSlug?.toString() ?? ""}
+        storeType={EIssuesStoreType.PROJECT}
+      />
       <ArchiveIssueModal
         data={issue}
         isOpen={archiveIssueModal}

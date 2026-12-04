@@ -25,6 +25,7 @@ from plane.app.views import (
     DoraMetricsEndpoint,
     TeamMetricsEndpoint,
     IssueHoldEndpoint,
+    IssueMoveEndpoint,
     CustomPropertyViewSet,
     IssueCustomPropertyValueEndpoint,
     ProjectCustomPropertyValuesEndpoint,
@@ -336,5 +337,10 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/hold/",
         IssueHoldEndpoint.as_view(),
         name="project-issue-hold",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/move/",
+        IssueMoveEndpoint.as_view(),
+        name="project-issue-move",
     ),
 ]

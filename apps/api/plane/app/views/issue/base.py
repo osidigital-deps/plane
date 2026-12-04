@@ -750,21 +750,11 @@ class ProjectUserDisplayPropertyEndpoint(BaseAPIView):
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
     def patch(self, request, slug, project_id):
         try:
-            issue_property = ProjectUserProperty.objects.get(
-                user=request.user, 
-                project_id=project_id
-            )
+            issue_property = ProjectUserProperty.objects.get(user=request.user, project_id=project_id)
         except ProjectUserProperty.DoesNotExist:
-            issue_property = ProjectUserProperty.objects.create(
-                user=request.user, 
-                project_id=project_id
-            )
+            issue_property = ProjectUserProperty.objects.create(user=request.user, project_id=project_id)
 
-        serializer = ProjectUserPropertySerializer(
-            issue_property, 
-            data=request.data,
-            partial=True
-        )
+        serializer = ProjectUserPropertySerializer(issue_property, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -1106,9 +1096,9 @@ class IssueDetailEndpoint(BaseAPIView):
             order_by=order_by_param,
             queryset=issue,
             total_count_queryset=total_issue_queryset,
-            on_results=lambda issue: IssueListDetailSerializer(
-                issue, many=True, fields=self.fields, expand=self.expand
-            ).data,
+            on_results=lambda issue: (
+                IssueListDetailSerializer(issue, many=True, fields=self.fields, expand=self.expand).data
+            ),
         )
 
 
@@ -1213,6 +1203,15 @@ class IssueDetailIdentifierEndpoint(BaseAPIView):
             raise ValueError("Invalid integer string")
         return int(s)
 
+    def _not_found_or_moved(self, request, slug, project_identifier, issue_identifier):
+        from plane.app.views.issue.move import moved_to
+
+        destination = moved_to(slug, project_identifier, issue_identifier, request.user)
+        body = {"error": "The required object does not exist."}
+        if destination:
+            body["moved_to"] = destination
+        return Response(body, status=status.HTTP_404_NOT_FOUND)
+
     def get(self, request, slug, project_identifier, issue_identifier):
         # Check if the issue identifier is a valid integer
         try:
@@ -1223,8 +1222,12 @@ class IssueDetailIdentifierEndpoint(BaseAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Fetch the project
-        project = Project.objects.get(identifier__iexact=project_identifier, workspace__slug=slug)
+        # Fetch the project; an ID whose work item was moved elsewhere points at its new home
+        project = Project.objects.filter(identifier__iexact=project_identifier, workspace__slug=slug).first()
+        if project is None:
+            return self._not_found_or_moved(request, slug, project_identifier, issue_identifier)
+        if not Issue.objects.filter(project_id=project.id, sequence_id=issue_identifier).exists():
+            return self._not_found_or_moved(request, slug, project_identifier, issue_identifier)
 
         # Check if the user is a member of the project
         if not ProjectMember.objects.filter(
@@ -1337,10 +1340,7 @@ class IssueDetailIdentifierEndpoint(BaseAPIView):
 
         # Check if the issue exists
         if not issue:
-            return Response(
-                {"error": "The required object does not exist."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return self._not_found_or_moved(request, slug, project_identifier, issue_identifier)
 
         """
         if the role is guest and guest_view_all_features is false and owned by is not

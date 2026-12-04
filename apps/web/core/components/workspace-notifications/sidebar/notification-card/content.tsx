@@ -62,6 +62,11 @@ export const BASE_NOTIFICATION_CONTENT_MAP: TNotificationContentMap = {
     value: newValue ? newValue : oldValue,
     showConnector: false,
   }),
+  project: ({ oldValue, newValue }) => ({
+    action: `moved this work item from ${oldValue} to`,
+    value: newValue,
+    showConnector: false,
+  }),
   held_for: ({ newValue }) => ({
     action: newValue ? "put this work item on hold for" : "cleared what this work item was on hold for",
     value: newValue ? newValue : null,

@@ -85,13 +85,22 @@ export const IssueDetailsPage = observer(function IssueDetailsPage({ params }: R
     return () => window.removeEventListener("resize", handleToggleIssueDetailSidebar);
   }, [issueDetailSidebarCollapsed, toggleIssueDetailSidebar]);
 
+  // a work item that was moved to another project: its old ID points to the new one
+  const movedTo = (error as { moved_to?: { workspace_slug: string; project_identifier: string; sequence_id: number } })
+    ?.moved_to;
+  useEffect(() => {
+    if (movedTo) {
+      router.replace(`/${movedTo.workspace_slug}/browse/${movedTo.project_identifier}-${movedTo.sequence_id}/`);
+    }
+  }, [movedTo, router]);
+
   useEffect(() => {
     if (data?.is_intake) {
       router.push(`/${workspaceSlug}/projects/${data.project_id}/intake/?currentTab=open&inboxIssueId=${data?.id}`);
     }
   }, [workspaceSlug, data, router]);
 
-  if (error && !isLoading) {
+  if (error && !isLoading && !movedTo) {
     return (
       <EmptyState
         image={resolvedTheme === "dark" ? emptyIssueDark : emptyIssueLight}
@@ -105,7 +114,7 @@ export const IssueDetailsPage = observer(function IssueDetailsPage({ params }: R
     );
   }
 
-  if (issueLoader) {
+  if (issueLoader || movedTo) {
     return (
       <Loader className="flex h-full gap-5 p-5">
         <div className="basis-2/3 space-y-2">

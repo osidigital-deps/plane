@@ -5,7 +5,7 @@
  */
 
 import { observer } from "mobx-react";
-import { CirclePause, Crown } from "lucide-react";
+import { CirclePause, Crown, FolderInput } from "lucide-react";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 // components
@@ -60,6 +60,27 @@ export const IssueHeldForActivity = observer(function IssueHeldForActivity(props
         ) : (
           <>cleared the work item this was on hold for.</>
         )}
+      </>
+    </IssueActivityBlockComponent>
+  );
+});
+
+export const IssueMovedActivity = observer(function IssueMovedActivity(props: TProps) {
+  const { activityId, ends } = props;
+  const {
+    activity: { getActivityById },
+  } = useIssueDetail();
+  const activity = getActivityById(activityId);
+  if (!activity) return <></>;
+  return (
+    <IssueActivityBlockComponent
+      icon={<FolderInput className="h-3.5 w-3.5 text-secondary" aria-hidden="true" />}
+      activityId={activityId}
+      ends={ends}
+    >
+      <>
+        moved this work item from <span className="font-medium text-primary">{activity.old_value}</span> to{" "}
+        <span className="font-medium text-primary">{activity.new_value}</span>.
       </>
     </IssueActivityBlockComponent>
   );

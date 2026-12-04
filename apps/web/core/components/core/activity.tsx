@@ -14,6 +14,7 @@ import {
   CirclePause,
   CopyPlus,
   Crown,
+  FolderInput,
   Calendar,
   Link2Icon,
   Users2Icon,
@@ -210,6 +211,16 @@ const activityDetails: {
       );
     },
     icon: <Crown size={12} className="text-secondary" aria-hidden="true" />,
+  },
+  project: {
+    message: (activity, showIssue) => (
+      <>
+        moved {showIssue ? <IssueLink activity={activity} /> : "this work item"} from{" "}
+        <span className="font-medium text-primary">{activity.old_value}</span> to{" "}
+        <span className="font-medium text-primary">{activity.new_value}</span>
+      </>
+    ),
+    icon: <FolderInput size={12} className="text-secondary" aria-hidden="true" />,
   },
   held_for: {
     message: (activity, showIssue) => {
