@@ -358,6 +358,7 @@ describe("clampSheetWidth", () => {
     expect(clampSheetWidth(50, 1100, 2000)).toBe(MIN_SHEET_WIDTH);
     expect(clampSheetWidth(50, 150, 2000)).toBe(150); // fewer columns than the minimum
     expect(clampSheetWidth(900, 1100, 0)).toBe(900); // area not measured yet
+    expect(clampSheetWidth(250, 1100, 2000, 400)).toBe(400); // the pinned title column always shows whole
   });
 });
 

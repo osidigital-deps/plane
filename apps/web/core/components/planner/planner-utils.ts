@@ -334,13 +334,15 @@ export const MIN_TIMELINE_WIDTH = 120;
 /**
  * How wide the sheet shows, for the divider between the sheet and the timeline. The sheet is a window onto
  * its columns: dragging the divider hides or shows columns on the right (they scroll into view sideways)
- * instead of squeezing them. Never wider than its columns, never narrower than MIN_SHEET_WIDTH, and some of
- * the timeline always shows. `view` is the width of the whole area (0 while unknown).
+ * instead of squeezing them. Never wider than its columns, never narrower than `least` (the pinned work item
+ * column, so titles are never cut by the divider) or MIN_SHEET_WIDTH, and some of the timeline always shows.
+ * `view` is the width of the whole area (0 while unknown).
  */
-export const clampSheetWidth = (width: number, columnsWidth: number, view: number): number => {
+export const clampSheetWidth = (width: number, columnsWidth: number, view: number, least = 0): number => {
+  const floor = Math.max(MIN_SHEET_WIDTH, least);
   const roomLeft = view > 0 ? view - MIN_TIMELINE_WIDTH : Number.POSITIVE_INFINITY;
-  const upper = Math.min(columnsWidth, Math.max(MIN_SHEET_WIDTH, roomLeft));
-  const lower = Math.min(MIN_SHEET_WIDTH, columnsWidth);
+  const upper = Math.min(columnsWidth, Math.max(floor, roomLeft));
+  const lower = Math.min(floor, columnsWidth);
   return Math.round(Math.min(upper, Math.max(lower, width)));
 };
 

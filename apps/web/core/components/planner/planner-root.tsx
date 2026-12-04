@@ -120,7 +120,8 @@ const COLUMNS = [
 type TColumnKey = (typeof COLUMNS)[number]["key"];
 // how much of the timeline stays in view when the sheet is dragged wider
 /** Shifts the sheet's columns left by however far the sheet is scrolled sideways (set on the scroll area).
- * A margin, not a transform: a transform would trap the state dropdown's fixed-position list. */
+ * A margin, not a transform: a transform would trap the state dropdown's fixed-position list. The work item
+ * column is sticky inside the sheet's clipped box, so it stays put while the others slide under it. */
 const SHEET_SHIFT = "calc(var(--sheet-x, 0px) * -1)";
 
 type TPrefs = {
@@ -257,7 +258,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   // the sheet is a window onto its columns: the divider sets how much shows, the rest scrolls sideways
   const [viewWidth, setViewWidth] = useState(0);
   const [liveSheet, setLiveSheet] = useState<number | null>(null);
-  const sheetWidth = clampSheetWidth(liveSheet ?? prefs.sheetWidth ?? gridWidth, gridWidth, viewWidth);
+  const sheetWidth = clampSheetWidth(liveSheet ?? prefs.sheetWidth ?? gridWidth, gridWidth, viewWidth, widths.name + 1);
   const sheetBarRef = useRef<HTMLDivElement>(null);
   /** copy the sheet's sideways scroll (kept by its scrollbar) onto the rows, without re-rendering them */
   const syncSheetScroll = useCallback(() => {
@@ -325,7 +326,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     const base = sheetWidth;
     let latest = base;
     const onMove = (moveEvent: PointerEvent) => {
-      latest = clampSheetWidth(base + moveEvent.clientX - startX, gridWidth, viewWidth);
+      latest = clampSheetWidth(base + moveEvent.clientX - startX, gridWidth, viewWidth, widths.name + 1);
       setLiveSheet(latest);
     };
     const onUp = () => {
@@ -891,7 +892,9 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                     {COLUMNS.map((column) => (
                       <div
                         key={column.key}
-                        className="relative flex-shrink-0 truncate px-2 pb-1.5 text-caption-sm-medium text-tertiary"
+                        className={`relative flex-shrink-0 truncate px-2 pb-1.5 text-caption-sm-medium text-tertiary ${
+                          column.key === "name" ? "sticky left-0 z-[1] h-full content-end bg-surface-1" : ""
+                        }`}
                         style={{ width: widths[column.key] }}
                       >
                         {column.label}
@@ -979,7 +982,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                           className={`flex h-full items-center gap-2 pr-2 text-primary ${
                             isTop ? "text-body-xs-semibold" : "text-body-xs-medium"
                           }`}
-                          style={{ width: gridWidth, marginLeft: SHEET_SHIFT, paddingLeft: 8 + row.depth * 16 }}
+                          style={{ width: sheetWidth, paddingLeft: 8 + row.depth * 16 }}
                         >
                           <GroupCheckbox
                             ids={row.issueIds}
@@ -1065,8 +1068,15 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                     >
                       <div className="flex h-full items-center" style={{ width: gridWidth, marginLeft: SHEET_SHIFT }}>
                         <div
-                          className="flex min-w-0 items-center gap-1.5 px-2"
-                          style={{ width: widths.name, paddingLeft: 8 + row.depth * 16 }}
+                          className="sticky left-0 z-[1] flex h-full min-w-0 flex-shrink-0 items-center gap-1.5 bg-surface-1 px-2 group-hover:bg-layer-1"
+                          style={{
+                            width: widths.name,
+                            paddingLeft: 8 + row.depth * 16,
+                            boxShadow: edge,
+                            backgroundImage: isSelected
+                              ? "linear-gradient(rgba(62,99,221,.14), rgba(62,99,221,.14))"
+                              : undefined,
+                          }}
                         >
                           <input
                             type="checkbox"
