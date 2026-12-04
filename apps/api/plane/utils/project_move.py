@@ -19,8 +19,12 @@ belongs to.
   copied into the project as project labels, since the old ones stay behind.
 * Links to work items in other projects (relations, blockers, parent, "on hold for") cannot cross
   workspaces, so they are removed. The plan lists how many.
-* Active project members who are not in the target workspace are added: as admin if they are an
-  admin of the source workspace, as guest if they are a guest there, otherwise as member.
+* Active project members, and the leads, reviewers and assignees of its work items who are still in
+  the source workspace, are added to the target workspace if they are not in it: as admin if they are
+  an admin of the source workspace, as guest if they are a guest there, otherwise as member.
+* Timesheets: activities, work logs and item approvals carry a project key and move. A week is one
+  person's week in one workspace, so the project's item approvals join that person's week in the target
+  (created with the same status if missing); the source week keeps their other hours.
 
 Run it from a Django shell:
 
@@ -48,6 +52,7 @@ from plane.db.models import (
     DraftIssueLabel,
     FileAsset,
     Issue,
+    IssueAssignee,
     IssueBlocker,
     IssueMoveRecord,
     IssueRelation,
@@ -64,6 +69,8 @@ from plane.db.models import (
     ProjectIssueType,
     ProjectMember,
     ProjectPage,
+    TimesheetItemApproval,
+    TimesheetWeek,
     UserFavorite,
     UserRecentVisit,
     Workspace,
@@ -126,6 +133,7 @@ class ProjectMovePlan:
     members_to_add: dict = field(default_factory=dict)  # user id -> workspace role
     members_to_reactivate: dict = field(default_factory=dict)  # WorkspaceMember id -> workspace role
     links_cut: dict = field(default_factory=dict)  # what is removed -> count
+    timesheet_weeks: int = 0  # people's weeks in the source with hours approved on this project
     counts: dict = field(default_factory=dict)  # table -> rows for the project, before the move
     problems: list = field(default_factory=list)  # reasons the move cannot run
 
@@ -141,6 +149,7 @@ class ProjectMovePlan:
             "members_added": len(self.members_to_add),
             "members_reactivated": len(self.members_to_reactivate),
             "links_cut": {k: v for k, v in self.links_cut.items() if v},
+            "timesheet_weeks": self.timesheet_weeks,
             "problems": self.problems,
         }
 
@@ -163,11 +172,32 @@ def _workspace_role(source_role):
     return MEMBER_ROLE
 
 
+def _people_on_items(plan):
+    """Leads, reviewers and assignees of the project's live work items."""
+    issues = Issue.objects.filter(project_id=plan.project.id)
+    people = set(issues.exclude(lead_id__isnull=True).values_list("lead_id", flat=True))
+    people |= set(issues.exclude(reviewer_id__isnull=True).values_list("reviewer_id", flat=True))
+    people |= set(
+        IssueAssignee.objects.filter(project_id=plan.project.id, issue__deleted_at__isnull=True).values_list(
+            "assignee_id", flat=True
+        )
+    )
+    return people
+
+
 def _plan_members(plan):
     member_ids = set(
         ProjectMember.objects.filter(project=plan.project, is_active=True, member__is_bot=False).values_list(
             "member_id", flat=True
         )
+    )
+    # Leads, reviewers and assignees must be able to open the project in the target too; people who had
+    # already left the source workspace stay out.
+    on_items = _people_on_items(plan) - member_ids
+    member_ids |= set(
+        WorkspaceMember.objects.filter(
+            workspace=plan.source, member_id__in=on_items, is_active=True, member__is_bot=False
+        ).values_list("member_id", flat=True)
     )
     source_roles = dict(
         WorkspaceMember.objects.filter(workspace=plan.source, member_id__in=member_ids).values_list("member_id", "role")
@@ -270,6 +300,7 @@ def plan_project_move(project, target):
     _plan_labels(plan)
     _plan_members(plan)
     plan.links_cut = {name: qs.count() for name, qs in _outside_links(plan).items()}
+    plan.timesheet_weeks = len(_weeks_to_rehome(plan))
     plan.counts = row_counts(project.id)
     return plan
 
@@ -375,6 +406,39 @@ def _move_workspace_rows(plan):
         _rows(model).filter(entity_identifier__in=entity_uuids).update(workspace_id=target.id)
 
 
+def _weeks_to_rehome(plan):
+    week_ids = _rows(TimesheetItemApproval).filter(project_id=plan.project.id).values("week_id")
+    return list(TimesheetWeek.objects.filter(id__in=week_ids).exclude(workspace_id=plan.target.id))
+
+
+def _move_timesheets(plan, actor):
+    """A timesheet week is one person's week in one workspace. The project's item approvals join that person's
+    week in the target workspace (made with the same status if they have none); the source week keeps the
+    rest of their hours. Activities and work logs carry a project key and move with the project."""
+    _rows(TimesheetWeek).filter(project_id=plan.project.id).update(project_id=None)  # unused since 0131
+    moved = 0
+    for week in _weeks_to_rehome(plan):
+        twin = TimesheetWeek.objects.filter(
+            workspace_id=plan.target.id, member_id=week.member_id, week_start=week.week_start
+        ).first()
+        if twin is None:
+            twin = TimesheetWeek.objects.create(
+                workspace_id=plan.target.id,
+                member_id=week.member_id,
+                week_start=week.week_start,
+                status=week.status,
+                submitted_at=week.submitted_at,
+                reviewed_by_id=week.reviewed_by_id,
+                reviewed_at=week.reviewed_at,
+                review_note=week.review_note,
+                created_by=actor,
+                updated_by=actor,
+            )
+        _rows(TimesheetItemApproval).filter(project_id=plan.project.id, week_id=week.id).update(week_id=twin.id)
+        moved += 1
+    return moved
+
+
 def _move_project_rows(plan):
     project_id, target_id = plan.project.id, plan.target.id
     moved = {}
@@ -434,6 +498,9 @@ def stale_rows(project_id):
         "page_versions": _rows(PageVersion).filter(page_id__in=page_ids),
         "page_labels": _rows(PageLabel).filter(page_id__in=page_ids),
         "issue_types": _rows(IssueType).filter(id__in=type_ids),
+        "timesheet_weeks": TimesheetWeek.objects.filter(
+            id__in=TimesheetItemApproval.objects.filter(project_id=project_id).values("week_id")
+        ),
     }
     for name, qs in checks.items():
         n = qs.exclude(workspace_id=ws).count()
@@ -471,6 +538,7 @@ def execute_project_move(plan, actor=None):
         links_cut = _cut_outside_links(plan)
         _add_members(plan, actor)
         _move_workspace_rows(plan)
+        weeks = _move_timesheets(plan, actor)
         moved = _move_project_rows(plan)
         last_workspace = _repoint_last_workspace(plan)
 
@@ -490,6 +558,7 @@ def execute_project_move(plan, actor=None):
         "links_cut": {k: v for k, v in links_cut.items() if v},
         "members_added": len(plan.members_to_add),
         "members_reactivated": len(plan.members_to_reactivate),
+        "timesheet_weeks_rehomed": weeks,
         "last_workspace_repointed": last_workspace,
     }
 

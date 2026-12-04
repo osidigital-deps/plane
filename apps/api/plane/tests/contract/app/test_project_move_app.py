@@ -28,6 +28,9 @@ from plane.db.models import (
     ProjectMember,
     ProjectPage,
     State,
+    TimesheetActivity,
+    TimesheetItemApproval,
+    TimesheetWeek,
     User,
     UserFavorite,
     Workspace,
@@ -96,7 +99,17 @@ def setup(workspace, create_user):
     IssueView.objects.create(name="Mine", project=project, workspace=workspace, owned_by=create_user)
     IssueComment.objects.create(issue=first, project=project, comment_html="<p>hi</p>", actor=create_user)
     IssueRelation.objects.create(issue=first, related_issue=outside, project=project, relation_type="relates_to")
-    IssueWorkLog.objects.create(project=project, issue=first, member=create_user, day=timezone.now().date(), minutes=30)
+    activity = TimesheetActivity.objects.create(name="Discovery", project=project)
+    monday = timezone.now().date() - timezone.timedelta(days=timezone.now().date().weekday())
+    IssueWorkLog.objects.create(
+        project=project, issue=first, member=create_user, day=monday, minutes=30, activity=activity
+    )
+    IssueWorkLog.objects.create(project=other, issue=outside, member=create_user, day=monday, minutes=45)
+    week = TimesheetWeek.objects.create(
+        workspace=workspace, member=create_user, week_start=monday, status="submitted", submitted_at=timezone.now()
+    )
+    TimesheetItemApproval.objects.create(week=week, issue=first, project=project, minutes=30)
+    TimesheetItemApproval.objects.create(week=week, issue=outside, project=other, minutes=45)
     FileAsset.objects.create(
         issue=first, workspace=workspace, project=project, asset="ws/a.png", entity_type="ISSUE_ATTACHMENT"
     )
@@ -120,6 +133,12 @@ def setup(workspace, create_user):
     teammate = _user("mate@example.com", workspace, 15, project)
     boss = _user("boss@example.com", workspace, 20, project, project_role=20)
     visitor = _user("guest@example.com", workspace, 5, project, project_role=5)
+    # reviews work in the project without being a member of it; must still be able to open it
+    reviewer = _user("reviewer@example.com", workspace, 15)
+    Issue.objects.filter(pk=first.pk).update(reviewer=reviewer)
+    leaver = _user("leaver@example.com", workspace, 15)
+    WorkspaceMember.objects.filter(member=leaver).update(is_active=False)
+    Issue.objects.filter(pk=second.pk).update(reviewer=leaver)
     Profile.objects.update_or_create(user=teammate, defaults={"last_workspace_id": workspace.id})
 
     return {
@@ -136,6 +155,8 @@ def setup(workspace, create_user):
         "teammate": teammate,
         "boss": boss,
         "visitor": visitor,
+        "week": week,
+        "activity": activity,
     }
 
 
@@ -190,8 +211,26 @@ class TestProjectMove:
         assert roles["mate@example.com"] == 15
         assert roles["boss@example.com"] == 20
         assert roles["guest@example.com"] == 5
+        assert roles["reviewer@example.com"] == 15
+        assert "leaver@example.com" not in roles  # had left the source workspace already
         assert ProjectMember.objects.filter(project=project).count() == 4
         assert Profile.objects.get(user=setup["teammate"]).last_workspace_id == target.id
+
+        # timesheets: activity and hours move; this project's approval joins the person's week in the target
+        assert TimesheetActivity.objects.get(pk=setup["activity"].pk).workspace_id == target.id
+        assert IssueWorkLog.objects.get(issue=setup["first"]).workspace_id == target.id
+        assert IssueWorkLog.objects.get(issue=setup["outside"]).workspace_id == workspace.id
+        moved = TimesheetItemApproval.objects.get(issue=setup["first"])
+        assert moved.workspace_id == target.id
+        assert (moved.week.workspace_id, moved.week.member_id, moved.week.status) == (
+            target.id,
+            create_user.id,
+            "submitted",
+        )
+        assert moved.week.week_start == setup["week"].week_start
+        stayed = TimesheetItemApproval.objects.get(issue=setup["outside"])
+        assert stayed.week_id == setup["week"].id and stayed.week.workspace_id == workspace.id
+        assert report["timesheet_weeks_rehomed"] == 1
 
         # the other project is untouched
         assert Project.objects.get(pk=setup["other"].pk).workspace_id == workspace.id
