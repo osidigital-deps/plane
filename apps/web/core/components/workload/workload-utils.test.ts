@@ -10,6 +10,7 @@ import {
   addDays,
   addMonths,
   buildBuckets,
+  cellLook,
   computeLoad,
   dayStrip,
   daysEarly,
@@ -21,6 +22,9 @@ import {
   explainLate,
   groupBuckets,
   itemSpan,
+  LATE_COLORS,
+  LEVEL_COLORS,
+  EARLY_COLORS,
   lateLevel,
   loadLevel,
   mondayOf,
@@ -371,5 +375,29 @@ describe("adding from a column", () => {
     const led = { ...item("l", "2026-12-04", "2026-12-07", []), lead_id: "p" };
     const load = computeLoad([led], ["p"], days, "2026-12-01").p;
     expect(days.map((day) => load.cells[day.key].ledIds.length)).toEqual([1, 0, 0, 1]);
+  });
+});
+
+describe("cellLook", () => {
+  const days = buildBuckets("day", "2026-11-30", 7);
+
+  it("is blank when free, blue for load, red when late wins over green", () => {
+    const due = { ...item("late", "2026-11-23", "2026-11-25", ["ann"]) };
+    const early = { ...item("early", "2026-11-30", "2026-12-04", ["ann"]), completed_on: "2026-12-01" };
+    const load = computeLoad([item("a", "2026-12-03", "2026-12-03", ["ann"]), due, early], ["ann"], days, TODAY);
+    expect(cellLook(load.ann.cells["2026-12-05"], false)).toMatchObject({ peak: 0, fill: undefined, ink: undefined });
+    expect(cellLook(load.ann.cells["2026-12-03"], false)).toMatchObject({
+      peak: 1,
+      late: 0,
+      early: 0,
+      fill: LEVEL_COLORS.light[1],
+    });
+    // the early finish on 1 Dec is green; on 2 Dec the overdue item turns it red
+    expect(cellLook(load.ann.cells["2026-12-01"], false)).toMatchObject({
+      late: lateLevel(load.ann.cells["2026-12-01"].lateBy),
+    });
+    const finished = cellLook(load.ann.cells["2026-12-01"], true);
+    expect(finished.fill).toBe(finished.late ? LATE_COLORS.dark[finished.late] : EARLY_COLORS.dark[finished.early]);
+    expect(cellLook(undefined, false)).toMatchObject({ peak: 0, led: 0, fill: undefined });
   });
 });

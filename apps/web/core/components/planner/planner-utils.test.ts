@@ -13,6 +13,7 @@ import {
   buildRows,
   clampColumnWidth,
   clampSheetWidth,
+  dueNote,
   MIN_SHEET_WIDTH,
   MIN_TIMELINE_WIDTH,
   epicRoots,
@@ -400,5 +401,31 @@ describe("reviewer", () => {
         issue({ reviewer_id: "rae" }),
       ])
     ).toEqual(["rae", "dee"]);
+  });
+});
+
+describe("dueNote", () => {
+  const day = (iso: string) => toDay(iso)!;
+  it("says how late, how soon, or when it was done", () => {
+    const late = issue({ start_date: "2026-11-20", target_date: "2026-12-01" });
+    expect(dueNote(late, barStatus(late, states.todo, TODAY), TODAY)).toEqual({ kind: "late", days: 3 });
+    const soon = issue({ target_date: "2026-12-04" });
+    expect(dueNote(soon, "due_soon", TODAY)).toEqual({ kind: "due", days: 0 });
+    const later = issue({ start_date: "2026-12-10" });
+    expect(dueNote(later, "planned", TODAY)).toEqual({ kind: "starts", day: day("2026-12-10") });
+    expect(dueNote(issue({}), "planned", TODAY)).toEqual({ kind: "undated" });
+    expect(dueNote(issue({ target_date: "2026-11-01" }), "cancelled", TODAY)).toEqual({ kind: "cancelled" });
+  });
+
+  it("marks work finished after its due date as late", () => {
+    const onTime = issue({ target_date: "2026-12-03", actual_end_date: "2026-12-02" });
+    expect(dueNote(onTime, "done", TODAY)).toEqual({ kind: "done", day: day("2026-12-02"), late: false });
+    const after = issue({ target_date: "2026-11-30", actual_end_date: "2026-12-02" });
+    expect(dueNote(after, "done", TODAY)).toEqual({ kind: "done", day: day("2026-12-02"), late: true });
+    expect(dueNote(issue({ target_date: "2026-11-30" }), "done", TODAY)).toEqual({
+      kind: "done",
+      day: null,
+      late: false,
+    });
   });
 });

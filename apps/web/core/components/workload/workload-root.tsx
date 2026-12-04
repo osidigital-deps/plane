@@ -12,13 +12,16 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Avatar, CustomSearchSelect } from "@plane/ui";
 import { getFileURL } from "@plane/utils";
 // hooks
+import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
 import { useUser } from "@/hooks/store/user";
+import { useNarrowScreen } from "@/hooks/use-narrow-screen";
 // services
 import { workloadService } from "@/services/workload.service";
 // local
+import type { TMobileUnit } from "./workload-mobile";
+import { MOBILE_COUNT, WorkloadMobile } from "./workload-mobile";
 import { WorkloadPanel } from "./workload-panel";
-// local
 import type { TBucket, TWorkloadItem, TWorkloadUnit } from "./workload-utils";
 import {
   EARLY_COLORS,
@@ -28,25 +31,24 @@ import {
   LEAD_COLORS,
   LEVEL_COLORS,
   LEVEL_LABELS,
+  UNDATED,
   addDays,
   bucketLabel,
   bucketTitle,
   buildBuckets,
+  cellLook,
   computeLoad,
   dayStrip,
   daysEarly,
   daysLate,
   defaultStartFor,
-  earlyLevel,
   explainCell,
   explainEarly,
   explainLate,
   groupBuckets,
   isWorkingDay,
-  lateLevel,
-  lateTextIsLight,
-  levelTextIsLight,
   loadLevel,
+  mondayOf,
   shiftStart,
   todayIso,
   viewStart,
@@ -62,7 +64,6 @@ const CELL_WIDTH: Record<TWorkloadUnit, number> = { day: 30, week: 44, month: 60
 const NAME_WIDTH = 220;
 const TODAY_WIDTH = 64;
 const UNIT_KEY = "workload_unit";
-const UNDATED = "undated";
 
 const readUnit = (): TWorkloadUnit => {
   try {
@@ -128,6 +129,9 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
   const { resolvedTheme } = useTheme();
   const dark = !!resolvedTheme?.includes("dark");
   const today = todayIso();
+  // a phone gets its own layout over the same data; the desktop grid is unchanged
+  const narrow = useNarrowScreen();
+  const { peekIssue } = useIssueDetail();
 
   const [unit, setUnit] = useState<TWorkloadUnit>(readUnit);
   const [start, setStart] = useState(() => viewStart(readUnit(), today));
@@ -136,6 +140,10 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
   const [sort, setSort] = useState<"busiest" | "name">("busiest");
   const [selected, setSelected] = useState<TSelection | null>(null);
   const [hover, setHover] = useState<THover | null>(null);
+  // the phone view: two weeks of days or eight weeks, always starting on a Monday so the rows are weeks
+  const [mobileUnit, setMobileUnit] = useState<TMobileUnit>("day");
+  const [mobileStart, setMobileStart] = useState(() => mondayOf(today));
+  const viewUnit: TWorkloadUnit = narrow ? mobileUnit : unit;
   const gridRef = useRef<HTMLDivElement>(null);
   // the columns share whatever width the grid has, so a short range fills the page instead of huddling left
   const [gridWidth, setGridWidth] = useState(0);
@@ -145,7 +153,8 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
     const resize = new ResizeObserver(([entry]) => setGridWidth(entry.contentRect.width));
     resize.observe(grid);
     return () => resize.disconnect();
-  }, []);
+    // the grid mounts again when a phone turns into a wide screen
+  }, [narrow]);
 
   const { data, isLoading, mutate } = useSWR(`WORKLOAD_${workspaceSlug}_${projectIds.join(",")}`, () =>
     workloadService.getWorkload(workspaceSlug, projectIds)
@@ -155,7 +164,10 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
     workloadService.getWorkload(workspaceSlug)
   );
 
-  const buckets = useMemo(() => buildBuckets(unit, start), [unit, start]);
+  const buckets = useMemo(
+    () => (narrow ? buildBuckets(mobileUnit, mobileStart, MOBILE_COUNT[mobileUnit]) : buildBuckets(unit, start)),
+    [narrow, mobileUnit, mobileStart, unit, start]
+  );
   const load = useMemo(
     () => (data ? computeLoad(data.items, data.member_ids, buckets, today) : {}),
     [data, buckets, today]
@@ -266,6 +278,135 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
   const hoverIds = hoverCell ? [...new Set([...hoverCell.lateIds, ...hoverCell.onTimeIds, ...hoverCell.itemIds])] : [];
   const hoverBucket = hover ? buckets.find((bucket) => bucket.key === hover.bucketKey) : undefined;
 
+  const filters = (
+    <>
+      <CustomSearchSelect
+        value={projectIds}
+        onChange={(value: string[]) => {
+          setProjectIds(value);
+          setSelected(null);
+        }}
+        options={projectOptions}
+        multiple
+        label={
+          <span className="text-caption-md-medium text-secondary">
+            {projectIds.length === 0
+              ? "All projects"
+              : projectIds.length === 1
+                ? (projectsById.get(projectIds[0])?.name ?? "1 project")
+                : `${projectIds.length} projects`}
+          </span>
+        }
+        buttonClassName="rounded-md border border-subtle px-2 py-1"
+        maxHeight="md"
+      />
+      <CustomSearchSelect
+        value={pickedPeople}
+        onChange={(value: string[]) => {
+          setPeopleIds(value);
+          savePeople(workspaceSlug, value);
+          setSelected(null);
+        }}
+        options={peopleOptions}
+        multiple
+        label={
+          <span className="text-caption-md-medium text-secondary">
+            {pickedPeople.length === 0
+              ? "Everyone"
+              : pickedPeople.length === 1
+                ? name(pickedPeople[0])
+                : `${pickedPeople.length} people`}
+          </span>
+        }
+        buttonClassName="rounded-md border border-subtle px-2 py-1"
+        maxHeight="md"
+      />
+      <select
+        value={sort}
+        onChange={(event) => setSort(event.target.value as "busiest" | "name")}
+        aria-label="Sort people"
+        className="rounded-md border border-subtle bg-transparent px-2 py-1 text-caption-md-medium text-secondary"
+      >
+        <option value="busiest">Busiest first</option>
+        <option value="name">By name</option>
+      </select>
+    </>
+  );
+
+  // what is behind the selected cell: a checklist to tick off and add to
+  const panel = selected && (
+    <WorkloadPanel
+      sheet={narrow}
+      key={`${selected.memberId}_${selected.bucketKey}`}
+      workspaceSlug={workspaceSlug}
+      memberId={selected.memberId}
+      memberName={name(selected.memberId)}
+      title={
+        selected.bucketKey === UNDATED
+          ? "Open work items with no start or due date"
+          : selectedBucket
+            ? bucketTitle(viewUnit, selectedBucket)
+            : ""
+      }
+      doing={selectedItems}
+      leading={selectedLeading}
+      projects={everything?.projects ?? data?.projects ?? []}
+      defaultStart={selectedBucket ? defaultStartFor(selectedBucket, today) : null}
+      today={today}
+      onClose={() => setSelected(null)}
+      onChanged={() => Promise.all([mutate(), mutateEverything()])}
+    />
+  );
+
+  if (narrow)
+    return (
+      <>
+        <WorkloadMobile
+          unit={mobileUnit}
+          onUnit={(next) => {
+            setMobileUnit(next);
+            setMobileStart(mondayOf(today));
+            setSelected(null);
+          }}
+          buckets={buckets}
+          onEarlier={() => setMobileStart(addDays(mobileStart, -7 * (mobileUnit === "day" ? 2 : 8)))}
+          onToday={() => setMobileStart(mondayOf(today))}
+          onLater={() => setMobileStart(addDays(mobileStart, 7 * (mobileUnit === "day" ? 2 : 8)))}
+          filters={filters}
+          people={people}
+          load={load}
+          name={name}
+          avatar={(id) => getFileURL(getUserDetails(id)?.avatar_url ?? sent.get(id)?.avatar_url ?? "") ?? ""}
+          currentUserId={currentUser?.id}
+          today={today}
+          dark={dark}
+          isLoading={isLoading}
+          hasData={!!data}
+          selected={selected}
+          onSelect={setSelected}
+        />
+        {/* the checklist slides up from the bottom; it steps aside while a work item is open on top */}
+        {selected && !peekIssue && (
+          <div className="fixed inset-0 z-30 flex flex-col justify-end">
+            <button
+              type="button"
+              aria-label="Close"
+              className="absolute inset-0 bg-black/40"
+              onClick={() => setSelected(null)}
+            />
+            <div
+              role="dialog"
+              aria-label={`${name(selected.memberId)}'s work`}
+              className="relative flex max-h-[85dvh] flex-col overflow-hidden rounded-t-xl bg-surface-1 pb-[env(safe-area-inset-bottom)]"
+            >
+              <div aria-hidden className="mx-auto mt-2 h-1 w-10 flex-shrink-0 rounded-full bg-layer-3" />
+              {panel}
+            </div>
+          </div>
+        )}
+      </>
+    );
+
   return (
     <div className="flex h-full flex-col gap-3 overflow-hidden px-page-x py-4">
       {/* filters, one row */}
@@ -313,58 +454,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
         <span className="text-body-sm-medium">
           {bucketTitle(unit, buckets[0])} – {bucketTitle(unit, buckets[buckets.length - 1])}
         </span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <CustomSearchSelect
-            value={projectIds}
-            onChange={(value: string[]) => {
-              setProjectIds(value);
-              setSelected(null);
-            }}
-            options={projectOptions}
-            multiple
-            label={
-              <span className="text-caption-md-medium text-secondary">
-                {projectIds.length === 0
-                  ? "All projects"
-                  : projectIds.length === 1
-                    ? (projectsById.get(projectIds[0])?.name ?? "1 project")
-                    : `${projectIds.length} projects`}
-              </span>
-            }
-            buttonClassName="rounded-md border border-subtle px-2 py-1"
-            maxHeight="md"
-          />
-          <CustomSearchSelect
-            value={pickedPeople}
-            onChange={(value: string[]) => {
-              setPeopleIds(value);
-              savePeople(workspaceSlug, value);
-              setSelected(null);
-            }}
-            options={peopleOptions}
-            multiple
-            label={
-              <span className="text-caption-md-medium text-secondary">
-                {pickedPeople.length === 0
-                  ? "Everyone"
-                  : pickedPeople.length === 1
-                    ? name(pickedPeople[0])
-                    : `${pickedPeople.length} people`}
-              </span>
-            }
-            buttonClassName="rounded-md border border-subtle px-2 py-1"
-            maxHeight="md"
-          />
-          <select
-            value={sort}
-            onChange={(event) => setSort(event.target.value as "busiest" | "name")}
-            aria-label="Sort people"
-            className="rounded-md border border-subtle bg-transparent px-2 py-1 text-caption-md-medium text-secondary"
-          >
-            <option value="busiest">Busiest first</option>
-            <option value="name">By name</option>
-          </select>
-        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">{filters}</div>
       </div>
 
       {/* scale legend */}
@@ -547,26 +637,11 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                     </td>
                     {buckets.map((bucket) => {
                       const cell = memberLoad?.cells[bucket.key];
-                      const peak = cell?.peak ?? 0;
-                      const led = cell?.ledIds.length ?? 0;
+                      // red for overdue, else green for done on time, else blue for load
+                      const { peak, led, early, fill, ink } = cellLook(cell, dark);
                       const level = loadLevel(peak);
-                      // overdue work turns the cell red, darker the longer it has been missed
-                      const late = lateLevel(cell?.lateBy ?? 0);
                       const lateCount = cell?.lateIds.length ?? 0;
-                      // work finished on time turns it green, darker the earlier; red wins when both are there
                       const onTime = cell?.onTimeIds.length ?? 0;
-                      const early = late ? 0 : earlyLevel(onTime ? (cell?.earlyBy ?? 0) : null);
-                      const mode = dark ? "dark" : "light";
-                      const fill = late
-                        ? LATE_COLORS[mode][late]
-                        : early
-                          ? EARLY_COLORS[mode][early]
-                          : level
-                            ? LEVEL_COLORS[mode][level]
-                            : undefined;
-                      const lightText =
-                        late || early ? lateTextIsLight(late || early, dark) : levelTextIsLight(level, dark);
-                      const ink = late ? "#2b0b08" : early ? "#08240f" : "#10213a";
                       const weekend = unit === "day" && !isWorkingDay(bucket.start);
                       const isSelected = selected?.memberId === memberId && selected?.bucketKey === bucket.key;
                       // day view: weekends grayed out, a line at each Monday; weekdays stay plain
@@ -602,7 +677,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                             } ${containsToday(bucket) && level === 0 ? "bg-accent-primary/5" : ""}`}
                             style={{
                               backgroundColor: fill,
-                              color: fill ? (lightText ? "#ffffff" : ink) : undefined,
+                              color: ink,
                             }}
                           >
                             {/* with a lead badge in the corner, the number moves left so the two don't touch */}
@@ -688,29 +763,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
         )}
       </div>
 
-      {/* what is behind the selected cell: a checklist to tick off and add to */}
-      {selected && (
-        <WorkloadPanel
-          key={`${selected.memberId}_${selected.bucketKey}`}
-          workspaceSlug={workspaceSlug}
-          memberId={selected.memberId}
-          memberName={name(selected.memberId)}
-          title={
-            selected.bucketKey === UNDATED
-              ? "Open work items with no start or due date"
-              : selectedBucket
-                ? bucketTitle(unit, selectedBucket)
-                : ""
-          }
-          doing={selectedItems}
-          leading={selectedLeading}
-          projects={everything?.projects ?? data?.projects ?? []}
-          defaultStart={selectedBucket ? defaultStartFor(selectedBucket, today) : null}
-          today={today}
-          onClose={() => setSelected(null)}
-          onChanged={() => Promise.all([mutate(), mutateEverything()])}
-        />
-      )}
+      {selected && panel}
     </div>
   );
 });

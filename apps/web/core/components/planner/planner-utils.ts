@@ -184,6 +184,49 @@ export const barStatus = (issue: TPlannerIssue, state: TPlannerStateInfo | undef
   return "planned";
 };
 
+/** How a status looks, on the timeline bars and the phone cards. */
+export const BAR_STYLE: Record<TBarStatus, { fill: string; label: string }> = {
+  done: { fill: "#46A758", label: "Done" },
+  cancelled: { fill: "#9AA4BC", label: "Cancelled" },
+  on_hold: { fill: "#8B5CF6", label: "On hold" },
+  late: { fill: "#E5484D", label: "Late" },
+  due_soon: { fill: "#F76B15", label: "Due in 2 days, not started" },
+  in_progress: { fill: "#3E63DD", label: "In progress" },
+  planned: { fill: "#8D95A5", label: "Planned" },
+};
+
+/** The one-click groupings offered above the planner. */
+export const PRESETS: { label: string; levels: TPlannerGroupKey[] }[] = [
+  { label: "Lead → Assignee", levels: ["lead", "assignee"] },
+  { label: "Lead → State", levels: ["lead", "state"] },
+  { label: "Epic → Assignee", levels: ["parent", "assignee"] },
+  { label: "Assignee", levels: ["assignee"] },
+  { label: "State", levels: ["state"] },
+  { label: "Flat", levels: [] },
+];
+
+/** Where a work item stands against its dates, in one short note: shown on a phone instead of a bar. */
+export type TDueNote =
+  | { kind: "done"; day: number | null; late: boolean }
+  | { kind: "cancelled" }
+  | { kind: "late"; days: number }
+  | { kind: "due"; days: number }
+  | { kind: "starts"; day: number }
+  | { kind: "undated" };
+
+export const dueNote = (issue: TPlannerIssue, status: TBarStatus, today: number): TDueNote => {
+  const start = toDay(issue.start_date);
+  const end = toDay(issue.target_date);
+  if (status === "done") {
+    const actual = toDay(issue.actual_end_date);
+    return { kind: "done", day: actual, late: actual !== null && end !== null && actual > end };
+  }
+  if (status === "cancelled") return { kind: "cancelled" };
+  if (end !== null) return end < today ? { kind: "late", days: today - end } : { kind: "due", days: end - today };
+  if (start !== null) return { kind: "starts", day: start };
+  return { kind: "undated" };
+};
+
 export const emptyRollup = (): TPlannerRollup => ({ total: 0, done: 0, late: 0, onHold: 0, start: null, end: null });
 
 export const addToRollup = (

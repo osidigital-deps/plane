@@ -40,6 +40,8 @@ type Props = {
   onClose: () => void;
   /** reload the heat map after a change */
   onChanged: () => Promise<unknown>;
+  /** shown as a phone's bottom sheet: bigger rows to tap, details under the name */
+  sheet?: boolean;
 };
 
 /**
@@ -47,7 +49,7 @@ type Props = {
  * for them starting that day. Items they lead but don't do themselves are listed apart.
  */
 export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
-  const { workspaceSlug, memberId, memberName, title, doing, leading, projects, defaultStart, today } = props;
+  const { workspaceSlug, memberId, memberName, title, doing, leading, projects, defaultStart, today, sheet } = props;
   const { setPeekIssue } = useIssueDetail();
   // ticked this session: kept on the list, struck through, though the heat map no longer counts them
   const [ticked, setTicked] = useState<Record<string, TWorkloadItem>>({});
@@ -115,23 +117,63 @@ export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
 
   const row = (item: TWorkloadItem, isDone: boolean) => {
     const overdue = !isDone && !!item.target_date && item.target_date < today;
+    const when = item.completed_on ? (
+      // finished: when it was done, green when on or before the due date, red when after
+      <span
+        className={
+          item.target_date && item.completed_on > item.target_date ? "text-danger-primary" : "text-success-primary"
+        }
+        title={item.target_date ? `Due ${shortDate(item.target_date)}` : undefined}
+      >
+        done {shortDate(item.completed_on)}
+      </span>
+    ) : (
+      <>
+        {shortDate(item.start_date)} →{" "}
+        <span className={overdue ? "text-danger-primary" : ""}>{shortDate(item.target_date)}</span>
+      </>
+    );
+    const checkbox = (
+      <input
+        type="checkbox"
+        checked={isDone}
+        aria-label={isDone ? `${item.identifier} is done` : `Mark ${item.identifier} done`}
+        disabled={isDone || busyId === item.id}
+        onChange={() => void tick(item)}
+        className={`${sheet ? "mt-0.5 size-5" : "size-4"} flex-shrink-0 cursor-pointer accent-[var(--color-success-primary,#16a34a)] disabled:cursor-default ${
+          busyId === item.id ? "animate-pulse" : ""
+        }`}
+      />
+    );
+    const open = () => setPeekIssue({ workspaceSlug, projectId: item.project_id, issueId: item.id, isArchived: false });
+    if (sheet)
+      return (
+        <li key={item.id} className="flex items-start gap-3 px-4 py-2.5 active:bg-layer-1">
+          {checkbox}
+          <button type="button" onClick={open} className="min-w-0 flex-1 text-left">
+            <span
+              className={`line-clamp-2 text-body-sm-regular ${isDone ? "text-tertiary line-through" : "text-primary"}`}
+            >
+              <span className="text-tertiary">{item.identifier}</span> {item.name}
+            </span>
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-caption-sm-regular text-tertiary">
+              {!isDone && (
+                <span className="flex items-center gap-1">
+                  <span className="size-2 rounded-full" style={{ backgroundColor: item.state.color }} />
+                  {item.state.name}
+                </span>
+              )}
+              <span>{when}</span>
+            </span>
+          </button>
+        </li>
+      );
     return (
       <li key={item.id} className="group flex items-center gap-2 px-3 py-1 text-body-xs-regular hover:bg-layer-1">
-        <input
-          type="checkbox"
-          checked={isDone}
-          aria-label={isDone ? `${item.identifier} is done` : `Mark ${item.identifier} done`}
-          disabled={isDone || busyId === item.id}
-          onChange={() => void tick(item)}
-          className={`size-4 flex-shrink-0 cursor-pointer accent-[var(--color-success-primary,#16a34a)] disabled:cursor-default ${
-            busyId === item.id ? "animate-pulse" : ""
-          }`}
-        />
+        {checkbox}
         <button
           type="button"
-          onClick={() =>
-            setPeekIssue({ workspaceSlug, projectId: item.project_id, issueId: item.id, isArchived: false })
-          }
+          onClick={open}
           className={`flex min-w-0 flex-1 items-center gap-1.5 text-left hover:underline ${
             isDone ? "text-tertiary line-through" : ""
           }`}
@@ -145,35 +187,24 @@ export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
             {item.state.name}
           </span>
         )}
-        <span className="w-28 flex-shrink-0 text-right whitespace-nowrap text-tertiary">
-          {item.completed_on ? (
-            // finished: when it was done, green when on or before the due date, red when after
-            <span
-              className={
-                item.target_date && item.completed_on > item.target_date
-                  ? "text-danger-primary"
-                  : "text-success-primary"
-              }
-              title={item.target_date ? `Due ${shortDate(item.target_date)}` : undefined}
-            >
-              done {shortDate(item.completed_on)}
-            </span>
-          ) : (
-            <>
-              {shortDate(item.start_date)} →{" "}
-              <span className={overdue ? "text-danger-primary" : ""}>{shortDate(item.target_date)}</span>
-            </>
-          )}
-        </span>
+        <span className="w-28 flex-shrink-0 text-right whitespace-nowrap text-tertiary">{when}</span>
       </li>
     );
   };
 
   return (
-    <section className="flex max-h-[42%] flex-col overflow-hidden rounded-md border border-subtle">
-      <div className="flex items-center gap-2 border-b border-subtle bg-layer-1 px-3 py-2">
+    <section
+      className={
+        sheet
+          ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+          : "flex max-h-[42%] flex-col overflow-hidden rounded-md border border-subtle"
+      }
+    >
+      <div
+        className={`flex items-center gap-2 border-b border-subtle ${sheet ? "flex-wrap px-4 py-2.5" : "bg-layer-1 px-3 py-2"}`}
+      >
         <span className="text-body-sm-medium">{memberName}</span>
-        <span className="text-caption-md-regular text-tertiary">
+        <span className={`text-caption-md-regular text-tertiary ${sheet ? "order-last w-full" : ""}`}>
           {title} · doing {doing.filter((item) => !item.completed_on && !ticked[item.id]).length}
           {leading.length ? ` · leading ${leading.length}` : ""}
         </span>
@@ -181,9 +212,9 @@ export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
           type="button"
           aria-label="Close"
           onClick={props.onClose}
-          className="ml-auto rounded-sm p-0.5 hover:bg-layer-2"
+          className={`ml-auto rounded-sm hover:bg-layer-2 ${sheet ? "-mr-1 p-2" : "p-0.5"}`}
         >
-          <X className="size-4" />
+          <X className={sheet ? "size-5" : "size-4"} />
         </button>
       </div>
 
@@ -213,7 +244,7 @@ export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
       </div>
 
       <form
-        className="flex flex-wrap items-center gap-2 border-t border-subtle px-3 py-2"
+        className={`flex flex-wrap items-center gap-2 border-t border-subtle ${sheet ? "px-4 py-3" : "px-3 py-2"}`}
         onSubmit={(event) => {
           event.preventDefault();
           void add();
@@ -226,7 +257,12 @@ export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
           maxLength={255}
           placeholder={`Add a task for ${memberName}`}
           onChange={(event) => setName(event.target.value)}
-          className="min-w-[200px] flex-1 bg-transparent text-body-xs-regular outline-none placeholder:text-placeholder"
+          className={
+            sheet
+              ? // 16px, so the phone doesn't zoom in when it gets focus
+                "min-w-0 flex-1 basis-[calc(100%-2rem)] rounded-md border border-subtle bg-transparent px-2 py-1.5 text-[16px] outline-none placeholder:text-placeholder"
+              : "min-w-[200px] flex-1 bg-transparent text-body-xs-regular outline-none placeholder:text-placeholder"
+          }
         />
         {theirProjects.length > 1 && (
           <CustomSelect
@@ -252,7 +288,7 @@ export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
           aria-label="Start and due date"
           value={day}
           onChange={(event) => setDay(event.target.value)}
-          className="rounded-md border border-subtle bg-transparent px-1.5 py-0.5 text-caption-sm-regular"
+          className={`rounded-md border border-subtle bg-transparent text-caption-sm-regular ${sheet ? "px-2 py-1.5 text-[16px]" : "px-1.5 py-0.5"}`}
         />
         <Button
           size="sm"

@@ -119,6 +119,9 @@ export const daysLate = (dueDate: string | null, day: string): number => {
   return Math.max(1, workingDaysBetween(addDays(dueDate, 1), day));
 };
 
+/** The bucket key for work items with no start or due date. */
+export const UNDATED = "undated";
+
 /** How many columns each view shows, and where it starts relative to today. */
 export const VIEW: Record<TWorkloadUnit, { count: number; lead: number }> = {
   day: { count: 30, lead: 0 }, // the next 30 days, starting today
@@ -410,6 +413,43 @@ export const LEAD_COLORS = {
   light: { background: "#eeedfe", color: "#3c3489", border: "#7f77dd" },
   dark: { background: "#26215c", color: "#cecbf6", border: "#534ab7" },
 } as const;
+
+export type TCellLook = {
+  /** most work items at once */
+  peak: number;
+  /** work items led but not done */
+  led: number;
+  /** 1–5 on the red overdue scale, 0 when nothing is late */
+  late: number;
+  /** 1–5 on the green on-time scale, 0 when nothing was done on time (or red wins) */
+  early: number;
+  /** cell background, undefined for a free cell */
+  fill?: string;
+  /** text colour on that background */
+  ink?: string;
+};
+
+/** How a cell looks: red for overdue work (darker the longer), else green for work done on time (darker the
+ * earlier), else blue for how much is on. The desktop grid and the phone cards share it. */
+export const cellLook = (cell: TCell | undefined, dark: boolean): TCellLook => {
+  const peak = cell?.peak ?? 0;
+  const led = cell?.ledIds.length ?? 0;
+  const level = loadLevel(peak);
+  const late = lateLevel(cell?.lateBy ?? 0);
+  const onTime = cell?.onTimeIds.length ?? 0;
+  const early = late ? 0 : earlyLevel(onTime ? (cell?.earlyBy ?? 0) : null);
+  const mode = dark ? "dark" : "light";
+  const fill = late
+    ? LATE_COLORS[mode][late]
+    : early
+      ? EARLY_COLORS[mode][early]
+      : level
+        ? LEVEL_COLORS[mode][level]
+        : undefined;
+  const lightText = late || early ? lateTextIsLight(late || early, dark) : levelTextIsLight(level, dark);
+  const darkInk = late ? "#2b0b08" : early ? "#08240f" : "#10213a";
+  return { peak, led, late, early, fill, ink: fill ? (lightText ? "#ffffff" : darkInk) : undefined };
+};
 
 /** The header band above the columns: months over days and weeks, years over months. */
 export const groupBuckets = (

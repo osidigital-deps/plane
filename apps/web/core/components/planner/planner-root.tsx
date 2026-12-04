@@ -25,12 +25,14 @@ import { useModule } from "@/hooks/store/use-module";
 import { useProject } from "@/hooks/store/use-project";
 import { useProjectState } from "@/hooks/store/use-project-state";
 import { useUser } from "@/hooks/store/user";
+import { useNarrowScreen } from "@/hooks/use-narrow-screen";
 import { useProjectIssueTypes } from "@/hooks/use-project-issue-types";
 // services
 import { IssueService } from "@/services/issue/issue.service";
 import { nextActualEndDate } from "@/store/issue/actual-end-date";
 import { COMPLETION_CANCELLED, completionPrompt, isCompleting } from "@/store/issue/completion-prompt.store";
 // local
+import { PlannerMobile } from "./planner-mobile";
 import type {
   TAssigneeMode,
   TDragMode,
@@ -40,7 +42,9 @@ import type {
   TPlannerStateInfo,
 } from "./planner-utils";
 import {
+  BAR_STYLE,
   NONE_VALUE,
+  PRESETS,
   REVIEWING_ME,
   applyAssignees,
   bandColor,
@@ -84,27 +88,8 @@ const GROUP_OPTIONS: { key: TPlannerGroupKey; label: string }[] = [
   { key: "module", label: "Module" },
 ];
 
-const PRESETS: { label: string; levels: TPlannerGroupKey[] }[] = [
-  { label: "Lead → Assignee", levels: ["lead", "assignee"] },
-  { label: "Lead → State", levels: ["lead", "state"] },
-  { label: "Epic → Assignee", levels: ["parent", "assignee"] },
-  { label: "Assignee", levels: ["assignee"] },
-  { label: "State", levels: ["state"] },
-  { label: "Flat", levels: [] },
-];
-
 const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
 const STATE_GROUP_ORDER = ["backlog", "unstarted", "started", "completed", "cancelled"];
-
-const BAR_STYLE: Record<string, { fill: string; label: string }> = {
-  done: { fill: "#46A758", label: "Done" },
-  cancelled: { fill: "#9AA4BC", label: "Cancelled" },
-  on_hold: { fill: "#8B5CF6", label: "On hold" },
-  late: { fill: "#E5484D", label: "Late" },
-  due_soon: { fill: "#F76B15", label: "Due in 2 days, not started" },
-  in_progress: { fill: "#3E63DD", label: "In progress" },
-  planned: { fill: "#8D95A5", label: "Planned" },
-};
 
 const COLUMNS = [
   { key: "name", label: "Work item", width: 280 },
@@ -188,6 +173,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   const { data: currentUser } = useUser();
   const { getModuleById, getProjectModuleIds, fetchModules } = useModule();
   const project = getProjectById(projectId);
+  // a phone gets a card list over the same data and edits; the desktop sheet and timeline are unchanged
+  const narrow = useNarrowScreen();
   const { issueTypes } = useProjectIssueTypes(workspaceSlug, projectId, !!project?.is_issue_type_enabled);
   // state
   const [prefs, setPrefs] = useState<TPrefs>(() => loadPrefs(projectId));
@@ -282,7 +269,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
       resize.disconnect();
       area.removeEventListener("wheel", onWheel);
     };
-  }, []);
+    // the scroll area mounts again when a phone turns into a wide screen
+  }, [narrow]);
   // a narrower or wider sheet can change how far it may scroll
   useEffect(syncSheetScroll, [sheetWidth, gridWidth, syncSheetScroll]);
 
@@ -730,6 +718,41 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
 
   const selectClass =
     "h-7 rounded-md border border-subtle bg-layer-1 px-2 text-caption-md-regular text-primary outline-none";
+
+  if (narrow)
+    return (
+      <PlannerMobile
+        projectId={projectId}
+        projectIdentifier={project?.identifier}
+        rows={rows}
+        bands={bands}
+        states={states}
+        today={today}
+        isLoading={isLoading}
+        hasIssues={!!issues}
+        totals={totals}
+        search={search}
+        onSearch={setSearch}
+        levels={prefs.levels}
+        onLevels={(levels) => {
+          updatePrefs({ levels });
+          setCollapsed(new Set());
+        }}
+        leadFilter={leadFilter}
+        onLeadFilter={setLeadFilter}
+        leadIds={leadIds}
+        reviewerFilter={reviewerFilter}
+        onReviewerFilter={setReviewerFilter}
+        reviewerIds={reviewerIds}
+        memberName={memberName}
+        hideDone={prefs.hideDone}
+        onHideDone={(hideDone) => updatePrefs({ hideDone })}
+        renderGroupLabel={renderGroupLabel}
+        onToggleGroup={toggleGroup}
+        onOpen={openIssue}
+        onPatch={(issueId, changes) => void patchIssue(issueId, changes)}
+      />
+    );
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
