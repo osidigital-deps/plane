@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { useTheme } from "next-themes";
 import useSWR from "swr";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Avatar, CustomSearchSelect } from "@plane/ui";
 import { getFileURL } from "@plane/utils";
 // hooks
@@ -77,6 +77,26 @@ const saveUnit = (unit: TWorkloadUnit) => {
   }
 };
 
+/** The people picked in the People filter, per workspace; none picked means everyone. */
+const peopleKey = (workspaceSlug: string) => `workload_people_${workspaceSlug}`;
+
+const readPeople = (workspaceSlug: string): string[] => {
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(peopleKey(workspaceSlug)) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+};
+
+const savePeople = (workspaceSlug: string, ids: string[]) => {
+  try {
+    window.localStorage.setItem(peopleKey(workspaceSlug), JSON.stringify(ids));
+  } catch {
+    // private window: the choice just isn't remembered
+  }
+};
+
 type TSelection = { memberId: string; bucketKey: string };
 
 /** "L2": work items a person leads but isn't doing, apart from the load. */
@@ -108,7 +128,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
   const [unit, setUnit] = useState<TWorkloadUnit>(readUnit);
   const [start, setStart] = useState(() => viewStart(readUnit(), today));
   const [projectIds, setProjectIds] = useState<string[]>([]);
-  const [search, setSearch] = useState("");
+  const [peopleIds, setPeopleIds] = useState<string[]>(() => readPeople(workspaceSlug));
   const [sort, setSort] = useState<"busiest" | "name">("busiest");
   const [selected, setSelected] = useState<TSelection | null>(null);
   const [hover, setHover] = useState<THover | null>(null);
@@ -145,10 +165,17 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
   // people who just joined (e.g. a project moved in) may not be in the member cache yet
   const sent = useMemo(() => new Map((data?.members ?? []).map((member) => [member.id, member])), [data]);
   const name = (id: string) => getUserDetails(id)?.display_name ?? sent.get(id)?.display_name ?? "Former member";
+  // everyone in the workspace's workload, alphabetical; picks of people no longer there are ignored, and
+  // when none of the picks is left the grid shows everyone again
+  // a copy, so sorting it in place is safe
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const allPeople = [...(everything?.member_ids ?? data?.member_ids ?? [])].sort((a, b) =>
+    name(a).localeCompare(name(b))
+  );
+  const pickedPeople = peopleIds.filter((id) => allPeople.includes(id));
   const people = useMemo(() => {
-    const needle = search.trim().toLowerCase();
     const label = (id: string) => getUserDetails(id)?.display_name ?? sent.get(id)?.display_name ?? "";
-    const ids = (data?.member_ids ?? []).filter((id) => !needle || label(id).toLowerCase().includes(needle));
+    const ids = (data?.member_ids ?? []).filter((id) => pickedPeople.length === 0 || pickedPeople.includes(id));
     // a fresh array from filter(), so sorting it in place is safe
     // busiest: most on today, then the busiest column shown, then most led today
     // oxlint-disable-next-line unicorn/no-array-sort
@@ -160,7 +187,9 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
           label(a).localeCompare(label(b))
         : label(a).localeCompare(label(b))
     );
-  }, [data, search, sort, load, getUserDetails, sent]);
+    // pickedPeople is a fresh array each render; its contents are what matter
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, pickedPeople.join(","), sort, load, getUserDetails, sent]);
 
   const changeUnit = (next: TWorkloadUnit) => {
     setUnit(next);
@@ -199,6 +228,24 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
       .map((id) => itemsById.get(id))
       .filter((item): item is TWorkloadItem => !!item);
   }, [selected, load, itemsById]);
+
+  const peopleOptions = allPeople.map((id) => ({
+    value: id,
+    query: name(id),
+    content: (
+      <span className="flex items-center gap-1.5">
+        <Avatar
+          name={name(id)}
+          src={getFileURL(getUserDetails(id)?.avatar_url ?? sent.get(id)?.avatar_url ?? "")}
+          size="sm"
+        />
+        <span className="truncate">
+          {name(id)}
+          {id === currentUser?.id ? " (you)" : ""}
+        </span>
+      </span>
+    ),
+  }));
 
   const projectOptions = (everything?.projects ?? []).map((project) => ({
     value: project.id,
@@ -282,16 +329,27 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
             buttonClassName="rounded-md border border-subtle px-2 py-1"
             maxHeight="md"
           />
-          <label className="flex items-center gap-1 rounded-md border border-subtle px-2 py-1">
-            <Search className="size-3.5 text-tertiary" />
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Find a person"
-              aria-label="Find a person"
-              className="w-28 bg-transparent text-caption-md-regular outline-none"
-            />
-          </label>
+          <CustomSearchSelect
+            value={pickedPeople}
+            onChange={(value: string[]) => {
+              setPeopleIds(value);
+              savePeople(workspaceSlug, value);
+              setSelected(null);
+            }}
+            options={peopleOptions}
+            multiple
+            label={
+              <span className="text-caption-md-medium text-secondary">
+                {pickedPeople.length === 0
+                  ? "Everyone"
+                  : pickedPeople.length === 1
+                    ? name(pickedPeople[0])
+                    : `${pickedPeople.length} people`}
+              </span>
+            }
+            buttonClassName="rounded-md border border-subtle px-2 py-1"
+            maxHeight="md"
+          />
           <select
             value={sort}
             onChange={(event) => setSort(event.target.value as "busiest" | "name")}
