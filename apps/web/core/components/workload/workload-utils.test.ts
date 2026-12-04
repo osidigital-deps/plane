@@ -53,7 +53,7 @@ describe("dates", () => {
   });
 
   it("builds day, week and month columns", () => {
-    expect(viewStart("day", TODAY)).toBe("2026-11-23");
+    expect(viewStart("day", TODAY)).toBe(TODAY);
     expect(viewStart("week", TODAY)).toBe("2026-11-02");
     expect(viewStart("month", TODAY)).toBe("2026-10-01");
     const weeks = buildBuckets("week", "2026-11-30", 2);

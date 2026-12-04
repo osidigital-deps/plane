@@ -111,7 +111,7 @@ export const daysLate = (dueDate: string | null, day: string): number => {
 
 /** How many columns each view shows, and where it starts relative to today. */
 export const VIEW: Record<TWorkloadUnit, { count: number; lead: number }> = {
-  day: { count: 42, lead: 1 }, // six weeks, starting the Monday before this week
+  day: { count: 30, lead: 0 }, // the next 30 days, starting today
   week: { count: 26, lead: 4 }, // half a year, starting four weeks back
   month: { count: 12, lead: 2 }, // a year, starting two months back
 };
@@ -119,6 +119,7 @@ export const VIEW: Record<TWorkloadUnit, { count: number; lead: number }> = {
 /** The first column of a view that contains `today`. */
 export const viewStart = (unit: TWorkloadUnit, today: string): string => {
   if (unit === "month") return addMonths(today, -VIEW.month.lead);
+  if (unit === "day") return addDays(today, -VIEW.day.lead);
   return addDays(mondayOf(today), -7 * VIEW[unit].lead);
 };
 

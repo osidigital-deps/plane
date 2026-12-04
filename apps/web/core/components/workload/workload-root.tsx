@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { useTheme } from "next-themes";
 import useSWR from "swr";
@@ -56,6 +56,7 @@ const UNITS: { key: TWorkloadUnit; label: string }[] = [
 
 const CELL_WIDTH: Record<TWorkloadUnit, number> = { day: 30, week: 44, month: 60 };
 const NAME_WIDTH = 220;
+const TODAY_WIDTH = 64;
 const UNIT_KEY = "workload_unit";
 const UNDATED = "undated";
 
@@ -112,6 +113,15 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
   const [selected, setSelected] = useState<TSelection | null>(null);
   const [hover, setHover] = useState<THover | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  // the columns share whatever width the grid has, so a short range fills the page instead of huddling left
+  const [gridWidth, setGridWidth] = useState(0);
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const resize = new ResizeObserver(([entry]) => setGridWidth(entry.contentRect.width));
+    resize.observe(grid);
+    return () => resize.disconnect();
+  }, []);
 
   const { data, isLoading, mutate } = useSWR(`WORKLOAD_${workspaceSlug}_${projectIds.join(",")}`, () =>
     workloadService.getWorkload(workspaceSlug, projectIds)
@@ -160,7 +170,11 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
   };
 
   const containsToday = (bucket: TBucket) => bucket.start <= today && today <= bucket.end;
-  const cellWidth = CELL_WIDTH[unit];
+  // never narrower than the unit's minimum; the grid scrolls sideways then
+  const cellWidth = Math.max(
+    CELL_WIDTH[unit],
+    Math.floor((gridWidth - NAME_WIDTH - TODAY_WIDTH - 2) / Math.max(buckets.length, 1))
+  );
   const groups = useMemo(() => groupBuckets(unit, buckets), [unit, buckets]);
   /** a vertical line where a new week (day view), month (week view) or year (month view) starts */
   const startsGroup = (bucket: TBucket) =>
@@ -355,7 +369,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                   scope="col"
                   rowSpan={2}
                   className="sticky top-0 z-10 border-b border-subtle bg-surface-1 px-1 py-1.5 text-center align-bottom text-caption-sm-medium text-tertiary"
-                  style={{ minWidth: 64 }}
+                  style={{ minWidth: TODAY_WIDTH, width: TODAY_WIDTH }}
                   title="Work items running today: doing, and leading (L)"
                 >
                   Today
