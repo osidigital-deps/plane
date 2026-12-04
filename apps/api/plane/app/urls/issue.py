@@ -23,6 +23,8 @@ from plane.app.views import (
     LabelViewSet,
     IssueTypeViewSet,
     DoraMetricsEndpoint,
+    TeamMetricsEndpoint,
+    IssueHoldEndpoint,
     CustomPropertyViewSet,
     IssueCustomPropertyValueEndpoint,
     ProjectCustomPropertyValuesEndpoint,
@@ -324,5 +326,15 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/dora-metrics/",
         DoraMetricsEndpoint.as_view(),
         name="project-dora-metrics",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/team-metrics/",
+        TeamMetricsEndpoint.as_view(),
+        name="project-team-metrics",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/hold/",
+        IssueHoldEndpoint.as_view(),
+        name="project-issue-hold",
     ),
 ]

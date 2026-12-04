@@ -157,6 +157,84 @@ def track_parent(
         )
 
 
+# Track changes in the lead of the issue
+def track_lead(
+    requested_data,
+    current_instance,
+    issue_id,
+    project_id,
+    workspace_id,
+    actor_id,
+    issue_activities,
+    epoch,
+):
+    current_lead_id = current_instance.get("lead_id") or current_instance.get("lead")
+    requested_lead_id = requested_data.get("lead_id") or requested_data.get("lead")
+    if current_lead_id is not None and not is_valid_uuid(current_lead_id):
+        return
+    if requested_lead_id is not None and not is_valid_uuid(requested_lead_id):
+        return
+    if str(current_lead_id or "") == str(requested_lead_id or ""):
+        return
+    old_lead = User.objects.filter(pk=current_lead_id).first() if current_lead_id else None
+    new_lead = User.objects.filter(pk=requested_lead_id).first() if requested_lead_id else None
+    issue_activities.append(
+        IssueActivity(
+            issue_id=issue_id,
+            actor_id=actor_id,
+            verb="updated",
+            old_value=old_lead.display_name if old_lead else "",
+            new_value=new_lead.display_name if new_lead else "",
+            field="lead",
+            project_id=project_id,
+            workspace_id=workspace_id,
+            comment="updated the lead to",
+            old_identifier=old_lead.id if old_lead else None,
+            new_identifier=new_lead.id if new_lead else None,
+            epoch=epoch,
+        )
+    )
+
+
+# Track the work item this one was put on hold for
+def track_held_for(
+    requested_data,
+    current_instance,
+    issue_id,
+    project_id,
+    workspace_id,
+    actor_id,
+    issue_activities,
+    epoch,
+):
+    current_id = current_instance.get("held_for_id") or current_instance.get("held_for")
+    requested_id = requested_data.get("held_for_id") or requested_data.get("held_for")
+    if current_id is not None and not is_valid_uuid(current_id):
+        return
+    if requested_id is not None and not is_valid_uuid(requested_id):
+        return
+    if str(current_id or "") == str(requested_id or ""):
+        return
+    old_issue = Issue.objects.filter(pk=current_id).first() if current_id else None
+    new_issue = Issue.objects.filter(pk=requested_id).first() if requested_id else None
+    issue_activities.append(
+        IssueActivity(
+            issue_id=issue_id,
+            actor_id=actor_id,
+            verb="updated",
+            old_value=f"{old_issue.project.identifier}-{old_issue.sequence_id}" if old_issue else "",
+            new_value=f"{new_issue.project.identifier}-{new_issue.sequence_id}" if new_issue else "",
+            field="held_for",
+            project_id=project_id,
+            workspace_id=workspace_id,
+            comment="put the work item on hold for",
+            old_identifier=old_issue.id if old_issue else None,
+            new_identifier=new_issue.id if new_issue else None,
+            epoch=epoch,
+        )
+    )
+
+
 # Track changes in priority
 def track_priority(
     requested_data,
@@ -611,6 +689,8 @@ def update_issue_activity(
         "start_date": track_start_date,
         "label_ids": track_labels,
         "assignee_ids": track_assignees,
+        "lead_id": track_lead,
+        "held_for_id": track_held_for,
         "estimate_point": track_estimate_points,
         "archived_at": track_archive_at,
         "closed_to": track_closed_to,

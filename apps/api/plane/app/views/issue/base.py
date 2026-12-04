@@ -191,6 +191,8 @@ class IssueListEndpoint(BaseAPIView):
                 "assignee_ids",
                 "sub_issues_count",
                 "type_id",
+                "lead_id",
+                "held_for_id",
                 "created_at",
                 "updated_at",
                 "created_by",
@@ -457,6 +459,8 @@ class IssueViewSet(BaseViewSet):
                     "assignee_ids",
                     "sub_issues_count",
                     "type_id",
+                    "lead_id",
+                    "held_for_id",
                     "created_at",
                     "updated_at",
                     "created_by",
@@ -898,6 +902,8 @@ class IssuePaginatedViewSet(BaseViewSet):
             "attachment_count",
             "sub_issues_count",
             "type_id",
+            "lead_id",
+            "held_for_id",
         ]
 
         if str(is_description_required).lower() == "true":

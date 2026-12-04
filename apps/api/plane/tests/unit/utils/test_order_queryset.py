@@ -29,6 +29,8 @@ class TestIssueGroupByAllowlist:
             "cycle_id",
             "project_id",
             "created_by",
+            "type_id",
+            "lead_id",
             "target_date",
             "start_date",
         }

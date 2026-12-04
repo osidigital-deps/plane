@@ -157,6 +157,8 @@ class SubIssuesEndpoint(BaseAPIView):
                 "assignee_ids",
                 "sub_issues_count",
                 "type_id",
+                "lead_id",
+                "held_for_id",
                 "created_at",
                 "updated_at",
                 "created_by",

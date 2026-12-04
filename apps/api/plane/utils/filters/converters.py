@@ -21,6 +21,7 @@ class LegacyToRichFiltersConverter:
         "mentions": "mention_id",
         "created_by": "created_by_id",
         "issue_type": "type_id",
+        "lead": "lead_id",
         "state_group": "state_group",
         "priority": "priority",
         "project": "project_id",
@@ -38,6 +39,7 @@ class LegacyToRichFiltersConverter:
         "mention_id",
         "created_by_id",
         "type_id",
+        "lead_id",
         "project_id",
     }
 

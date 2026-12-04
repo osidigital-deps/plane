@@ -11,6 +11,7 @@ from django.db.models import Q
 from .project import ProjectBaseModel
 from plane.db.mixins import SoftDeletionManager
 
+
 class StateGroup(models.TextChoices):
     BACKLOG = "backlog", "Backlog"
     UNSTARTED = "unstarted", "Unstarted"
@@ -19,6 +20,10 @@ class StateGroup(models.TextChoices):
     CANCELLED = "cancelled", "Cancelled"
     TRIAGE = "triage", "Triage"
 
+
+# A work item in this state is paused because something more urgent came up;
+# team metrics do not count the time spent here as delay.
+ON_HOLD_STATE_NAME = "On hold"
 
 # Default states
 DEFAULT_STATES = [
@@ -33,6 +38,12 @@ DEFAULT_STATES = [
         "name": "Todo",
         "color": "#60646C",
         "sequence": 25000,
+        "group": StateGroup.UNSTARTED.value,
+    },
+    {
+        "name": "On hold",
+        "color": "#8B5CF6",
+        "sequence": 30000,
         "group": StateGroup.UNSTARTED.value,
     },
     {

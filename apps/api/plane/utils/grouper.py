@@ -120,6 +120,8 @@ def issue_on_results(
         "cycle_id",
         "sub_issues_count",
         "type_id",
+        "lead_id",
+        "held_for_id",
         "created_at",
         "updated_at",
         "created_by",
@@ -184,6 +186,12 @@ def issue_group_values(
         if project_id:
             return list(queryset.filter(project_id=project_id)) + ["None"]
         return list(queryset) + ["None"]
+
+    if field == "lead_id":
+        members = ProjectMember.objects.filter(workspace__slug=slug, is_active=True, role__gte=15)
+        if project_id:
+            members = members.filter(project_id=project_id)
+        return list(members.values_list("member_id", flat=True).distinct()) + ["None"]
 
     if field == "type_id":
         queryset = IssueType.objects.filter(workspace__slug=slug).values_list("id", flat=True)

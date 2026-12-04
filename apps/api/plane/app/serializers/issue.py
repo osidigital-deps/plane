@@ -43,6 +43,7 @@ from plane.db.models import (
     IssueDescriptionVersion,
     ProjectMember,
     EstimatePoint,
+    ON_HOLD_STATE_NAME,
 )
 from plane.utils.content_validator import (
     validate_html_content,
@@ -100,6 +101,12 @@ class IssueCreateSerializer(BaseSerializer):
     )
     type_id = serializers.PrimaryKeyRelatedField(
         source="type", queryset=IssueType.objects.all(), required=False, allow_null=True
+    )
+    lead_id = serializers.PrimaryKeyRelatedField(
+        source="lead", queryset=User.objects.all(), required=False, allow_null=True
+    )
+    held_for_id = serializers.PrimaryKeyRelatedField(
+        source="held_for", queryset=Issue.issue_objects.all(), required=False, allow_null=True
     )
     project_id = serializers.UUIDField(source="project.id", read_only=True)
     workspace_id = serializers.UUIDField(source="workspace.id", read_only=True)
@@ -169,12 +176,36 @@ class IssueCreateSerializer(BaseSerializer):
                 ).values_list("id", flat=True)
             )
 
+        # The lead must be an active member (not a guest) of the project
+        if (
+            attrs.get("lead")
+            and not ProjectMember.objects.filter(
+                project_id=self.context.get("project_id"),
+                member_id=attrs["lead"].pk,
+                role__gte=15,
+                is_active=True,
+            ).exists()
+        ):
+            raise serializers.ValidationError("Lead must be a member of this project")
+
+        # The work item that pushed this one aside must be another work item of the workspace
+        if attrs.get("held_for"):
+            held_for = attrs["held_for"]
+            if self.instance is not None and held_for.pk == self.instance.pk:
+                raise serializers.ValidationError("A work item cannot be on hold for itself")
+            workspace_id = self.instance.workspace_id if self.instance is not None else self.context.get("workspace_id")
+            if workspace_id is not None and str(held_for.workspace_id) != str(workspace_id):
+                raise serializers.ValidationError("Held-for work item is not in this workspace")
+
         # Check work item type is linked to the project
-        if attrs.get("type") and not IssueType.objects.filter(
-            pk=attrs["type"].pk,
-            project_issue_types__project_id=self.context.get("project_id"),
-            project_issue_types__deleted_at__isnull=True,
-        ).exists():
+        if (
+            attrs.get("type")
+            and not IssueType.objects.filter(
+                pk=attrs["type"].pk,
+                project_issue_types__project_id=self.context.get("project_id"),
+                project_issue_types__deleted_at__isnull=True,
+            ).exists()
+        ):
             raise serializers.ValidationError("Work item type does not belong to this project")
 
         # Check state is from the project only else raise validation error
@@ -288,6 +319,11 @@ class IssueCreateSerializer(BaseSerializer):
     def update(self, instance, validated_data):
         assignees = validated_data.pop("assignee_ids", None)
         labels = validated_data.pop("label_ids", None)
+
+        # Leaving the On hold state ends the hold, so the "held for" link goes with it
+        new_state = validated_data.get("state")
+        if new_state is not None and new_state.name.strip().lower() != ON_HOLD_STATE_NAME.lower():
+            validated_data["held_for"] = None
 
         # Related models
         project_id = instance.project_id
@@ -793,6 +829,8 @@ class IssueSerializer(DynamicBaseSerializer):
     attachment_count = serializers.IntegerField(read_only=True)
     link_count = serializers.IntegerField(read_only=True)
     type_id = serializers.UUIDField(read_only=True, allow_null=True)
+    lead_id = serializers.UUIDField(read_only=True, allow_null=True)
+    held_for_id = serializers.UUIDField(read_only=True, allow_null=True)
 
     class Meta:
         model = Issue
@@ -815,6 +853,8 @@ class IssueSerializer(DynamicBaseSerializer):
             "assignee_ids",
             "sub_issues_count",
             "type_id",
+            "lead_id",
+            "held_for_id",
             "created_at",
             "updated_at",
             "created_by",
@@ -868,6 +908,8 @@ class IssueListDetailSerializer(serializers.Serializer):
             "project_id": instance.project_id,
             "parent_id": instance.parent_id,
             "type_id": instance.type_id,
+            "lead_id": instance.lead_id,
+            "held_for_id": instance.held_for_id,
             "created_at": instance.created_at,
             "updated_at": instance.updated_at,
             "created_by": instance.created_by_id,

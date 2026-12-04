@@ -168,6 +168,22 @@ class Issue(ChangeTrackerMixin, ProjectBaseModel):
         null=True,
         blank=True,
     )
+    # the lead who owns the work item and hands it to someone on their team
+    lead = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="led_issues",
+        null=True,
+        blank=True,
+    )
+    # while the work item is on hold: the work item that pushed it aside
+    held_for = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        related_name="held_issues",
+        null=True,
+        blank=True,
+    )
 
     issue_objects = IssueManager()
 

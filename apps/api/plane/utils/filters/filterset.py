@@ -157,6 +157,9 @@ class IssueFilterSet(BaseFilterSet):
     type_id = filters.UUIDFilter(field_name="type_id")
     type_id__in = UUIDInFilter(field_name="type_id", lookup_expr="in")
 
+    lead_id = filters.UUIDFilter(field_name="lead_id")
+    lead_id__in = UUIDInFilter(field_name="lead_id", lookup_expr="in")
+
     is_archived = filters.BooleanFilter(method="filter_is_archived")
 
     state_group = filters.CharFilter(field_name="state__group")

@@ -145,6 +145,7 @@ from .issue.label import LabelViewSet, BulkCreateIssueLabelsEndpoint
 from .issue.type import IssueTypeViewSet
 
 from .issue.dora import DoraMetricsEndpoint
+from .issue.team_metrics import TeamMetricsEndpoint, IssueHoldEndpoint
 
 from .issue.custom_property import (
     CustomPropertyViewSet,

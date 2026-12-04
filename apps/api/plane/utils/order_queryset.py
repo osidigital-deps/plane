@@ -29,6 +29,7 @@ ISSUE_ORDER_BY_ALLOWLIST = frozenset({
     "state__name",
     "state__group",
     "assignees__first_name",
+    "lead__first_name",
     "labels__name",
     "issue_module__module__name",
 })
@@ -94,6 +95,7 @@ ISSUE_GROUP_BY_ALLOWLIST = frozenset({
     "project_id",
     "created_by",
     "type_id",
+    "lead_id",
     "target_date",
     "start_date",
 })
