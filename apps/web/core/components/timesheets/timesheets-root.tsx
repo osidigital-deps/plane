@@ -7,8 +7,10 @@
 import { useEffect, useState } from "react";
 import { observer } from "mobx-react";
 import { Link } from "react-router";
+import { CustomSelect } from "@plane/ui";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
+import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
 // local
 import { TimesheetActivities } from "./timesheet-activities";
@@ -32,6 +34,13 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
   const isProjectAdmin = projectId
     ? isWorkspaceAdmin || (getProjectRoleByWorkspaceSlugAndProjectId(workspaceSlug, projectId) ?? 0) >= 20
     : false;
+  const { joinedProjectIds, getProjectById } = useProject();
+  // projects whose activities this person can manage (workspace admins: every project they are in)
+  const managedProjectIds = joinedProjectIds.filter(
+    (id) => isWorkspaceAdmin || (getProjectRoleByWorkspaceSlugAndProjectId(workspaceSlug, id) ?? 0) >= 20
+  );
+  const [activityProjectId, setActivityProjectId] = useState<string | undefined>(projectId);
+  const shownActivityProject = activityProjectId ?? managedProjectIds[0];
   const [tab, setTab] = useState<TTab>("week");
   const [week, setWeek] = useState(() => mondayOf(todayIso()));
 
@@ -45,7 +54,7 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
     { key: "reports", label: seesEveryone ? "Reports" : "My hours" },
     // leads approve hours on their work items, so everyone gets the tab
     { key: "approvals", label: "Approvals" },
-    ...(projectId ? [{ key: "activities" as const, label: "Activities" }] : []),
+    ...(projectId || managedProjectIds.length ? [{ key: "activities" as const, label: "Activities" }] : []),
   ];
 
   return (
@@ -86,6 +95,34 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
       )}
       {tab === "reports" && <TimesheetReport workspaceSlug={workspaceSlug} projectId={projectId} />}
       {tab === "approvals" && <TimesheetApprovals workspaceSlug={workspaceSlug} projectId={projectId} />}
+      {tab === "activities" && !projectId && shownActivityProject && (
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2 text-body-xs-regular">
+            <span className="text-secondary">Project</span>
+            <CustomSelect
+              value={shownActivityProject}
+              onChange={(id: string) => setActivityProjectId(id)}
+              label={
+                <span className="text-body-xs-medium">{getProjectById(shownActivityProject)?.name ?? "Project"}</span>
+              }
+              buttonClassName="rounded-md border border-subtle px-2 py-1"
+              maxHeight="md"
+            >
+              {managedProjectIds.map((id) => (
+                <CustomSelect.Option key={id} value={id}>
+                  {getProjectById(id)?.name ?? id}
+                </CustomSelect.Option>
+              ))}
+            </CustomSelect>
+          </div>
+          <TimesheetActivities
+            key={shownActivityProject}
+            workspaceSlug={workspaceSlug}
+            projectId={shownActivityProject}
+            isAdmin
+          />
+        </div>
+      )}
       {tab === "activities" && projectId && (
         <TimesheetActivities workspaceSlug={workspaceSlug} projectId={projectId} isAdmin={isProjectAdmin} />
       )}

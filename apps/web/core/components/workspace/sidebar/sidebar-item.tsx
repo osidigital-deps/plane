@@ -54,6 +54,9 @@ export const SidebarItemBase = observer(function SidebarItemBase({
     "your_work",
     "stickies",
     "drafts",
+    // fork: workspace-wide pages, always shown
+    "workload",
+    "timesheets",
     ...(additionalStaticItems || []),
   ];
   const slug = workspaceSlug?.toString() || "";

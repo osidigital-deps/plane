@@ -6,7 +6,7 @@
 
 import React, { useCallback, useMemo } from "react";
 import { observer } from "mobx-react";
-import { Activity, ChartGantt, Timer, UsersRound } from "lucide-react";
+import { Activity, ChartGantt, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { EUserPermissionsLevel, EUserPermissions } from "@plane/constants";
@@ -151,16 +151,6 @@ export const ProjectNavigation = observer(function ProjectNavigation(props: TPro
         access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST],
         shouldRender: true,
         sortOrder: 6.5,
-      },
-      {
-        i18n_key: "sidebar.timesheets",
-        key: "timesheets",
-        name: "Timesheets",
-        href: `/${workspaceSlug}/projects/${projectId}/timesheets`,
-        icon: Timer,
-        access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
-        shouldRender: true,
-        sortOrder: 6.6,
       },
       {
         i18n_key: "sidebar.dora",
