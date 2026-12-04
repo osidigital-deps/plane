@@ -10,6 +10,7 @@ import {
   addMonths,
   buildBuckets,
   computeLoad,
+  dayStrip,
   defaultStartFor,
   explainCell,
   groupBuckets,
@@ -96,33 +97,53 @@ describe("computeLoad", () => {
       days,
       TODAY
     );
-    expect(days.map((b) => load.ann.cells[b.key].load)).toEqual([1, 1, 2, 2, 1, 0, 0]);
+    expect(days.map((b) => load.ann.cells[b.key].peak)).toEqual([1, 1, 2, 2, 1, 0, 0]);
     expect(load.ann.cells["2026-12-02"].itemIds).toEqual(["a", "b"]);
     expect(load.bob.undatedIds).toEqual(["c"]);
-    expect(load.bob.cells["2026-12-03"].load).toBe(1);
+    expect(load.bob.cells["2026-12-03"].peak).toBe(1);
+    expect(load.ann.today).toEqual({ doing: 2, leading: 0 });
+    expect(load.bob.today).toEqual({ doing: 1, leading: 0 });
   });
 
-  it("averages over the working days of a week", () => {
+  it("shows the most at once in a week, with each day's count", () => {
     const load = computeLoad(
       [item("a", "2026-11-30", "2026-12-04", ["ann"]), item("b", "2026-12-02", "2026-12-03", ["ann"])],
       ["ann"],
       weeks,
       TODAY
     );
-    expect(load.ann.cells["2026-11-30"].load).toBeCloseTo(1.4);
-    expect(load.ann.cells["2026-12-07"].load).toBe(0);
-    expect(load.ann.average).toBeCloseTo(0.7);
+    const week = load.ann.cells["2026-11-30"];
+    expect(week.peak).toBe(2);
+    expect(week.days.map((day) => day.count)).toEqual([1, 1, 2, 2, 1, 0, 0]);
+    expect(dayStrip(week).map((day) => day.height)).toEqual([3, 3, 5, 5, 3]);
+    expect(load.ann.cells["2026-12-07"].peak).toBe(0);
+    expect(load.ann.peak).toBe(2);
   });
 
-  it("counts weekend-only work as one day", () => {
-    const load = computeLoad([item("w", "2026-12-05", "2026-12-05", ["ann"])], ["ann"], days, TODAY);
+  it("counts weekend-only work on its days, but not the weekend inside longer work", () => {
+    const load = computeLoad(
+      [item("w", "2026-12-05", "2026-12-05", ["ann"]), item("x", "2026-12-04", "2026-12-07", ["ann"])],
+      ["ann"],
+      days,
+      TODAY
+    );
     expect(load.ann.cells["2026-12-05"].itemIds).toEqual(["w"]);
+    expect(load.ann.cells["2026-12-05"].peak).toBe(1);
+    expect(load.ann.cells["2026-12-06"].peak).toBe(0);
+  });
+
+  it("counts what runs today even when the range shown is elsewhere", () => {
+    const [later] = buildBuckets("week", "2027-01-04", 1);
+    const led = { ...item("l", "2026-12-01", "2026-12-03", []), lead_id: "ann" };
+    const load = computeLoad([item("a", "2026-12-01", "2026-12-03", ["ann"]), led], ["ann"], [later], TODAY);
+    expect(load.ann.today).toEqual({ doing: 1, leading: 1 });
+    expect(load.ann.peak).toBe(0);
   });
 });
 
 describe("loadLevel", () => {
-  it("bins load into six levels", () => {
-    expect([0, 0.4, 1, 1.5, 3, 4.5, 7].map(loadLevel)).toEqual([0, 1, 1, 2, 3, 4, 5]);
+  it("bins counts into six levels", () => {
+    expect([0, 1, 2, 3, 4, 5, 7].map(loadLevel)).toEqual([0, 1, 2, 3, 4, 4, 5]);
   });
 });
 
@@ -141,15 +162,29 @@ describe("headers and explanations", () => {
     expect(groupBuckets("month", buildBuckets("month", "2026-11-01", 3)).map((g) => g.label)).toEqual(["2026", "2027"]);
   });
 
-  it("alternates week bands and explains a part-week number", () => {
+  it("alternates week bands and explains a week by its days", () => {
     expect(weekBand("2026-11-30")).toBe(weekBand("2026-12-06"));
     expect(weekBand("2026-11-30")).not.toBe(weekBand("2026-12-07"));
     const [week] = buildBuckets("week", "2026-12-07", 1);
-    const cell = computeLoad([item("a", "2026-12-07", "2026-12-08", ["p"])], ["p"], [week], "2026-12-01").p.cells[
-      week.key
-    ];
-    expect(cell.load).toBeCloseTo(0.4);
-    expect(explainCell("week", cell, week)).toBe("1 work item for 2 of 5 working days → 0.4 on average");
+    const cell = computeLoad(
+      [item("a", "2026-12-07", "2026-12-09", ["p"]), item("b", "2026-12-08", "2026-12-09", ["p"])],
+      ["p"],
+      [week],
+      "2026-12-01"
+    ).p.cells[week.key];
+    expect(cell.peak).toBe(2);
+    expect(explainCell("week", cell, week)).toBe("Up to 2 at once · Mon 1, Tue–Wed 2, Thu–Fri free");
+  });
+
+  it("explains a month by its busiest days", () => {
+    const [month] = buildBuckets("month", "2027-02-01", 1);
+    const cell = computeLoad(
+      [item("a", "2027-02-01", "2027-02-05", ["p"]), item("b", "2027-02-04", "2027-02-04", ["p"])],
+      ["p"],
+      [month],
+      "2026-12-01"
+    ).p.cells[month.key];
+    expect(explainCell("month", cell, month)).toBe("Up to 2 at once (on 1 day) · busy 5 of 20 working days");
   });
 });
 
@@ -168,9 +203,18 @@ describe("adding from a column", () => {
     const [week] = buildBuckets("week", "2026-11-30", 1);
     const led = { ...item("l", "2026-11-30", "2026-12-04", []), lead_id: "p" };
     const both = { ...item("b", "2026-11-30", "2026-12-04", ["p"]), lead_id: "p" };
-    const cell = computeLoad([led, both], ["p"], [week], "2026-12-01").p.cells[week.key];
-    expect(cell.load).toBe(1);
+    const load = computeLoad([led, both], ["p"], [week], "2026-12-01").p;
+    const cell = load.cells[week.key];
+    expect(load.today).toEqual({ doing: 1, leading: 1 });
+    expect(cell.peak).toBe(1);
     expect(cell.itemIds).toEqual(["b"]);
     expect(cell.ledIds).toEqual(["l"]);
+  });
+
+  it("shows leading on the same days as doing, so not on the weekend inside longer work", () => {
+    const days = buildBuckets("day", "2026-12-04", 4);
+    const led = { ...item("l", "2026-12-04", "2026-12-07", []), lead_id: "p" };
+    const load = computeLoad([led], ["p"], days, "2026-12-01").p;
+    expect(days.map((day) => load.cells[day.key].ledIds.length)).toEqual([1, 0, 0, 1]);
   });
 });

@@ -21,6 +21,7 @@ import { WorkloadPanel } from "./workload-panel";
 // local
 import type { TBucket, TWorkloadItem, TWorkloadUnit } from "./workload-utils";
 import {
+  LEAD_COLORS,
   LEVEL_COLORS,
   LEVEL_LABELS,
   addDays,
@@ -28,9 +29,9 @@ import {
   bucketTitle,
   buildBuckets,
   computeLoad,
+  dayStrip,
   defaultStartFor,
   explainCell,
-  formatLoad,
   groupBuckets,
   isWorkingDay,
   levelTextIsLight,
@@ -70,6 +71,20 @@ const saveUnit = (unit: TWorkloadUnit) => {
 };
 
 type TSelection = { memberId: string; bucketKey: string };
+
+/** "L2": work items a person leads but isn't doing, apart from the load. */
+function LeadBadge(props: { count: number; dark: boolean; className?: string }) {
+  const colors = LEAD_COLORS[props.dark ? "dark" : "light"];
+  return (
+    <span
+      aria-hidden
+      className={`inline-flex items-center rounded-sm border px-0.5 text-caption-xs-medium leading-none ${props.className ?? ""}`}
+      style={{ backgroundColor: colors.background, color: colors.color, borderColor: colors.border, fontSize: 10 }}
+    >
+      L{props.count}
+    </span>
+  );
+}
 type THover = TSelection & { x: number; y: number };
 
 type Props = { workspaceSlug: string };
@@ -119,10 +134,14 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
     const label = (id: string) => getUserDetails(id)?.display_name ?? sent.get(id)?.display_name ?? "";
     const ids = (data?.member_ids ?? []).filter((id) => !needle || label(id).toLowerCase().includes(needle));
     // a fresh array from filter(), so sorting it in place is safe
+    // busiest: most on today, then the busiest column shown, then most led today
     // oxlint-disable-next-line unicorn/no-array-sort
     return ids.sort((a, b) =>
       sort === "busiest"
-        ? (load[b]?.average ?? 0) - (load[a]?.average ?? 0) || label(a).localeCompare(label(b))
+        ? (load[b]?.today.doing ?? 0) - (load[a]?.today.doing ?? 0) ||
+          (load[b]?.peak ?? 0) - (load[a]?.peak ?? 0) ||
+          (load[b]?.today.leading ?? 0) - (load[a]?.today.leading ?? 0) ||
+          label(a).localeCompare(label(b))
         : label(a).localeCompare(label(b))
     );
   }, [data, search, sort, load, getUserDetails, sent]);
@@ -267,7 +286,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
 
       {/* scale legend */}
       <div className="flex flex-wrap items-center gap-3 text-caption-sm-regular text-tertiary">
-        <span className="text-caption-sm-medium text-secondary">Work items in parallel</span>
+        <span className="text-caption-sm-medium text-secondary">Most work items at once</span>
         <span className="flex items-center gap-1">
           {LEVEL_LABELS.map((label, level) => (
             <span key={label} className="flex items-center gap-1 pr-1.5">
@@ -279,13 +298,19 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
             </span>
           ))}
         </span>
+        <span className="flex items-center gap-1">
+          <LeadBadge count={1} dark={dark} />
+          leading 1, not doing it
+        </span>
         <span>
           {unit === "day"
             ? "Per day."
-            : "Average per working day, so one item that runs 2 days of a 5-day week shows 0.4."}{" "}
+            : unit === "week"
+              ? "The busiest day of the week; the bars under the number are Mon to Fri."
+              : "The busiest day of the month."}{" "}
           Counts open work items a person is assigned to, from start to due date. Done, cancelled and on-hold items
-          don&apos;t count; overdue ones count until today. A dot marks work items the person leads but isn&apos;t
-          doing. Click a cell to tick items off or add a task.
+          don&apos;t count; overdue ones count until today. Work they lead but aren&apos;t doing is counted apart. Click
+          a cell to tick items off or add a task.
         </span>
       </div>
 
@@ -312,9 +337,10 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                   scope="col"
                   rowSpan={2}
                   className="sticky top-0 z-10 border-b border-subtle bg-surface-1 px-1 py-1.5 text-center align-bottom text-caption-sm-medium text-tertiary"
-                  title="Average over the columns shown"
+                  style={{ minWidth: 64 }}
+                  title="Work items running today: doing, and leading (L)"
                 >
-                  Avg
+                  Today
                 </th>
                 {groups.map((group) => (
                   <th
@@ -388,12 +414,23 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                         )}
                       </span>
                     </th>
-                    <td className="border-b border-subtle px-1 text-center text-body-xs-medium text-secondary">
-                      {formatLoad(memberLoad?.average ?? 0) || "–"}
+                    <td
+                      className="border-b border-subtle px-1 text-center text-body-xs-medium text-secondary"
+                      title={`Today: doing ${memberLoad?.today.doing ?? 0}, leading ${memberLoad?.today.leading ?? 0}`}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        <span className={memberLoad?.today.doing ? "text-primary" : ""}>
+                          {memberLoad?.today.doing || (memberLoad?.today.leading ? "" : "–")}
+                        </span>
+                        {!!memberLoad?.today.leading && <LeadBadge count={memberLoad.today.leading} dark={dark} />}
+                      </span>
                     </td>
                     {buckets.map((bucket) => {
                       const cell = memberLoad?.cells[bucket.key];
-                      const level = loadLevel(cell?.load ?? 0);
+                      const peak = cell?.peak ?? 0;
+                      const led = cell?.ledIds.length ?? 0;
+                      const level = loadLevel(peak);
+                      const lightText = levelTextIsLight(level, dark);
                       const weekend = unit === "day" && !isWorkingDay(bucket.start);
                       const isSelected = selected?.memberId === memberId && selected?.bucketKey === bucket.key;
                       // day view: weekends darker, alternate weeks banded, a line at each Monday
@@ -412,8 +449,8 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                           <button
                             type="button"
                             aria-label={`${name(memberId)}, ${bucketTitle(unit, bucket)}: ${
-                              formatLoad(cell?.load ?? 0) || "no"
-                            } work items in parallel${cell?.ledIds.length ? `, leading ${cell.ledIds.length}` : ""}`}
+                              peak ? `up to ${peak} work ${peak === 1 ? "item" : "items"} at once` : "free"
+                            }${led ? `, leading ${led}` : ""}`}
                             onClick={() => setSelected(isSelected ? null : { memberId, bucketKey: bucket.key })}
                             onMouseEnter={(event) => {
                               const box = event.currentTarget.getBoundingClientRect();
@@ -428,25 +465,33 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                               });
                             }}
                             onMouseLeave={() => setHover(null)}
-                            className={`relative flex h-7 w-full items-center justify-center rounded-sm text-caption-xs-medium ${
+                            className={`relative flex h-9 w-full items-center justify-center rounded-sm text-caption-xs-medium ${
                               isSelected ? "ring-2 ring-accent-strong ring-offset-1" : ""
                             } ${containsToday(bucket) && level === 0 ? "bg-accent-primary/5" : ""}`}
                             style={{
                               backgroundColor: level ? LEVEL_COLORS[dark ? "dark" : "light"][level] : undefined,
-                              color: level ? (levelTextIsLight(level, dark) ? "#ffffff" : "#10213a") : undefined,
+                              color: level ? (lightText ? "#ffffff" : "#10213a") : undefined,
                             }}
                           >
-                            {unit === "month" || cellWidth >= 44
-                              ? formatLoad(cell?.load ?? 0)
-                              : level
-                                ? formatLoad(cell?.load ?? 0)
-                                : ""}
-                            {!!cell?.ledIds.length && (
-                              <span
-                                aria-hidden
-                                className="border-surface-1 absolute top-0.5 right-0.5 size-1.5 rounded-full border"
-                                style={{ backgroundColor: level >= 3 && !dark ? "#ffffff" : "#10213a" }}
-                              />
+                            {/* with a lead badge in the corner, the number moves left so the two don't touch */}
+                            <span className={`${unit === "week" && peak ? "-mt-1" : ""} ${led && peak ? "pr-4" : ""}`}>
+                              {peak || ""}
+                            </span>
+                            {!!led && <LeadBadge count={led} dark={dark} className="absolute top-0.5 right-0.5" />}
+                            {unit === "week" && cell && peak > 0 && (
+                              <span aria-hidden className="absolute inset-x-1 bottom-1 flex h-[5px] items-end gap-px">
+                                {dayStrip(cell).map((day) => (
+                                  <span
+                                    key={day.date}
+                                    className="flex-1 rounded-[1px]"
+                                    style={{
+                                      height: day.height || 1,
+                                      backgroundColor: "currentColor",
+                                      opacity: day.height ? 0.85 : 0.25,
+                                    }}
+                                  />
+                                ))}
+                              </span>
                             )}
                           </button>
                         </td>
@@ -469,7 +514,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
             <div className="text-tertiary">{bucketTitle(unit, hoverBucket)}</div>
             <div className="mt-1 text-secondary">{explainCell(unit, hoverCell, hoverBucket)}</div>
             {hoverCell.ledIds.length > 0 && (
-              <div className="text-secondary">Leading {hoverCell.ledIds.length} more (overseeing, not counted)</div>
+              <div className="text-secondary">Leading {hoverCell.ledIds.length} (overseeing, not counted)</div>
             )}
             {hoverCell.itemIds.slice(0, 3).map((id) => (
               <div key={id} className="truncate text-tertiary">

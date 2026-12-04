@@ -29,11 +29,19 @@ export type TBucket = {
   workingDays: number;
 };
 
+export type TDayCount = {
+  date: string;
+  /** open work items the person is doing that day (weekends only count work planned just for the weekend) */
+  count: number;
+  working: boolean;
+};
+
 export type TCell = {
-  load: number;
+  /** the most work items the person is doing at once on any day of the column */
+  peak: number;
+  /** every day of the column, in order, with what runs that day */
+  days: TDayCount[];
   itemIds: string[];
-  /** working days of work in the column, summed over its items (load = itemDays / the column's working days) */
-  itemDays: number;
   /** work items the person leads (oversees) without being assigned; not counted in the load */
   ledIds: string[];
 };
@@ -42,8 +50,10 @@ export type TMemberLoad = {
   cells: Record<string, TCell>;
   /** open work items with neither a start nor a due date */
   undatedIds: string[];
-  /** average load over the visible range, for sorting */
-  average: number;
+  /** what runs today, whatever range is shown */
+  today: { doing: number; leading: number };
+  /** the highest peak over the columns shown */
+  peak: number;
 };
 
 const toDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
@@ -130,8 +140,8 @@ export const itemSpan = (item: Pick<TWorkloadItem, "start_date" | "target_date">
 };
 
 /**
- * Load per person per column: the number of their open work items running in parallel, averaged over the
- * working days of the column (so a week with one item all week and another for two days is 1.4).
+ * Load per person per column: how many of their open work items run on each day, and the most at once
+ * (so a week with one item all week and another for two days peaks at 2).
  */
 export const computeLoad = (
   items: TWorkloadItem[],
@@ -140,21 +150,30 @@ export const computeLoad = (
   today: string
 ): Record<string, TMemberLoad> => {
   const result: Record<string, TMemberLoad> = {};
-  const sums: Record<string, Record<string, number>> = {};
   for (const memberId of memberIds) {
-    result[memberId] = { cells: {}, undatedIds: [], average: 0 };
-    sums[memberId] = {};
-    for (const bucket of buckets)
-      result[memberId].cells[bucket.key] = { load: 0, itemIds: [], itemDays: 0, ledIds: [] };
+    result[memberId] = { cells: {}, undatedIds: [], today: { doing: 0, leading: 0 }, peak: 0 };
+    for (const bucket of buckets) {
+      const days: TDayCount[] = [];
+      for (let day = bucket.start; day <= bucket.end; day = addDays(day, 1))
+        days.push({ date: day, count: 0, working: isWorkingDay(day) });
+      result[memberId].cells[bucket.key] = { peak: 0, days, itemIds: [], ledIds: [] };
+    }
   }
   for (const item of items) {
     const span = itemSpan(item, today);
     const people = item.assignee_ids.filter((id) => result[id]);
+    const runsToday = !!span && span.start <= today && today <= span.end;
     // the lead oversees it; when they are not also doing it, it shows apart and adds no load
     const lead = item.lead_id && result[item.lead_id] && !people.includes(item.lead_id) ? item.lead_id : null;
+    // something planned only on a weekend still counts, on those days; otherwise weekends don't
+    const weekendOnly = !!span && workingDaysBetween(span.start, span.end) === 0;
+    const counts = (day: TDayCount) =>
+      !!span && day.date >= span.start && day.date <= span.end && (day.working || weekendOnly);
     if (span && lead) {
+      if (runsToday) result[lead].today.leading += 1;
       for (const bucket of buckets) {
-        if (span.start <= bucket.end && span.end >= bucket.start) result[lead].cells[bucket.key].ledIds.push(item.id);
+        const cell = result[lead].cells[bucket.key];
+        if (span.start <= bucket.end && span.end >= bucket.start && cell.days.some(counts)) cell.ledIds.push(item.id);
       }
     }
     if (people.length === 0) continue;
@@ -162,34 +181,42 @@ export const computeLoad = (
       for (const id of people) result[id].undatedIds.push(item.id);
       continue;
     }
-    // something planned only on a weekend still counts, as one day
-    const weekendOnly = workingDaysBetween(span.start, span.end) === 0;
+    if (runsToday) for (const id of people) result[id].today.doing += 1;
     for (const bucket of buckets) {
-      const from = span.start > bucket.start ? span.start : bucket.start;
-      const to = span.end < bucket.end ? span.end : bucket.end;
-      if (to < from) continue;
-      const days = weekendOnly ? 1 : workingDaysBetween(from, to);
-      if (days === 0) continue;
+      if (span.start > bucket.end || span.end < bucket.start) continue;
       for (const id of people) {
-        sums[id][bucket.key] = (sums[id][bucket.key] ?? 0) + days;
-        result[id].cells[bucket.key].itemIds.push(item.id);
+        const cell = result[id].cells[bucket.key];
+        let counted = false;
+        for (const day of cell.days) {
+          if (!counts(day)) continue;
+          day.count += 1;
+          counted = true;
+        }
+        if (counted) cell.itemIds.push(item.id);
       }
     }
   }
   for (const memberId of memberIds) {
-    let total = 0;
-    let workingDays = 0;
+    const member = result[memberId];
     for (const bucket of buckets) {
-      const sum = sums[memberId][bucket.key] ?? 0;
-      result[memberId].cells[bucket.key].load = sum / Math.max(1, bucket.workingDays);
-      result[memberId].cells[bucket.key].itemDays = sum;
-      total += sum;
-      workingDays += bucket.workingDays;
+      const cell = member.cells[bucket.key];
+      cell.peak = cell.days.reduce((most, day) => Math.max(most, day.count), 0);
+      member.peak = Math.max(member.peak, cell.peak);
     }
-    result[memberId].average = total / Math.max(1, workingDays);
   }
   return result;
 };
+
+/** The bars under a week's number: Monday to Friday, each as tall as that day's count against the peak
+ * (2 to 5 px, 0 for a free day). */
+export const dayStrip = (cell: TCell): { date: string; count: number; height: number }[] =>
+  cell.days
+    .filter((day) => day.working)
+    .map((day) => ({
+      date: day.date,
+      count: day.count,
+      height: day.count && cell.peak ? Math.round(1 + (4 * day.count) / cell.peak) : 0,
+    }));
 
 /** The day a task added from a column starts: that day in the day view, otherwise today when the column
  * holds it, else the column's first working day (weekends roll forward to Monday). */
@@ -201,12 +228,12 @@ export const defaultStartFor = (bucket: TBucket, today: string): string => {
 };
 
 /** Heat level 0 (free) to 5 (6 or more things at once). */
-export const loadLevel = (load: number): number => {
-  if (load <= 0) return 0;
-  if (load <= 1) return 1;
-  if (load <= 2) return 2;
-  if (load <= 3) return 3;
-  if (load <= 5) return 4;
+export const loadLevel = (count: number): number => {
+  if (count <= 0) return 0;
+  if (count <= 1) return 1;
+  if (count <= 2) return 2;
+  if (count <= 3) return 3;
+  if (count <= 5) return 4;
   return 5;
 };
 
@@ -222,11 +249,11 @@ export const LEVEL_COLORS = {
 /** Whether text on a level's fill should be light. */
 export const levelTextIsLight = (level: number, dark: boolean): boolean => (dark ? level <= 3 : level >= 3);
 
-export const formatLoad = (load: number): string => {
-  if (load <= 0) return "";
-  const rounded = Math.round(load * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-};
+/** The badge for work items a person leads but isn't doing: one violet, apart from the blue load ramp. */
+export const LEAD_COLORS = {
+  light: { background: "#eeedfe", color: "#3c3489", border: "#7f77dd" },
+  dark: { background: "#26215c", color: "#cecbf6", border: "#534ab7" },
+} as const;
 
 /** The header band above the columns: months over days and weeks, years over months. */
 export const groupBuckets = (
@@ -259,16 +286,32 @@ export const weekBand = (iso: string): number => {
   return ((weeks % 2) + 2) % 2;
 };
 
-/** How a cell's number came about, in words: "1 work item for 2 of 5 working days". */
+const weekday = (iso: string) => toDate(iso).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" });
+
+/** How a cell's number came about, in words: "Up to 2 at once · Mon–Wed 2, Thu–Fri 1". */
 export const explainCell = (unit: TWorkloadUnit, cell: TCell, bucket: TBucket): string => {
   const items = cell.itemIds.length;
   if (!items) return "Free";
-  const noun = `${items} work ${items === 1 ? "item" : "items"}`;
-  if (unit === "day") return `${noun} in parallel`;
-  const days = Math.round(cell.itemDays * 10) / 10;
-  const working = bucket.workingDays;
-  if (items === 1) return `${noun} for ${days} of ${working} working days → ${formatLoad(cell.load)} on average`;
-  return `${noun}, ${days} days of work over ${working} working days → ${formatLoad(cell.load)} on average`;
+  if (unit === "day") return `${items} work ${items === 1 ? "item" : "items"} in parallel`;
+  const head = `Up to ${cell.peak} at once`;
+  if (unit === "month") {
+    const atPeak = cell.days.filter((day) => day.count === cell.peak).length;
+    const busy = cell.days.filter((day) => day.working && day.count > 0).length;
+    return `${head} (on ${atPeak} ${atPeak === 1 ? "day" : "days"}) · busy ${busy} of ${bucket.workingDays} working days`;
+  }
+  // a week: runs of days with the same count, weekends only when something is planned on them
+  const runs: { from: string; to: string; count: number }[] = [];
+  for (const day of cell.days) {
+    if (!day.working && day.count === 0) continue;
+    const last = runs[runs.length - 1];
+    if (last && last.count === day.count && addDays(last.to, 1) === day.date) last.to = day.date;
+    else runs.push({ from: day.date, to: day.date, count: day.count });
+  }
+  const parts = runs.map((run) => {
+    const days = run.from === run.to ? weekday(run.from) : `${weekday(run.from)}–${weekday(run.to)}`;
+    return `${days} ${run.count || "free"}`;
+  });
+  return `${head} · ${parts.join(", ")}`;
 };
 
 export const bucketLabel = (unit: TWorkloadUnit, bucket: TBucket): string => {
