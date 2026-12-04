@@ -154,6 +154,7 @@ from .timesheet import (
     TimesheetSubmitEndpoint,
     TimesheetWeekEndpoint,
 )
+from .workload import WorkloadEndpoint
 
 from .issue.custom_property import (
     CustomPropertyViewSet,

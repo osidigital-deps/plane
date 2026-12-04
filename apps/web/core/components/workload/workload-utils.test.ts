@@ -1,0 +1,123 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { describe, expect, it } from "vitest";
+import type { TWorkloadItem } from "./workload-utils";
+import {
+  addMonths,
+  buildBuckets,
+  computeLoad,
+  itemSpan,
+  loadLevel,
+  mondayOf,
+  shiftStart,
+  viewStart,
+  workingDaysBetween,
+} from "./workload-utils";
+
+const item = (id: string, start: string | null, due: string | null, assignees: string[]): TWorkloadItem => ({
+  id,
+  identifier: `P-${id}`,
+  name: id,
+  project_id: "p",
+  start_date: start,
+  target_date: due,
+  priority: null,
+  lead_id: null,
+  state: { name: "Todo", group: "unstarted", color: "#999" },
+  assignee_ids: assignees,
+});
+
+// Wednesday 2 December 2026
+const TODAY = "2026-12-02";
+
+describe("dates", () => {
+  it("finds Mondays, months and working days", () => {
+    expect(mondayOf(TODAY)).toBe("2026-11-30");
+    expect(mondayOf("2026-12-06")).toBe("2026-11-30");
+    expect(addMonths("2026-12-15", 2)).toBe("2027-02-01");
+    expect(workingDaysBetween("2026-11-30", "2026-12-06")).toBe(5);
+    expect(workingDaysBetween("2026-12-05", "2026-12-06")).toBe(0);
+  });
+
+  it("builds day, week and month columns", () => {
+    expect(viewStart("day", TODAY)).toBe("2026-11-23");
+    expect(viewStart("week", TODAY)).toBe("2026-11-02");
+    expect(viewStart("month", TODAY)).toBe("2026-10-01");
+    const weeks = buildBuckets("week", "2026-11-30", 2);
+    expect(weeks.map((b) => [b.start, b.end, b.workingDays])).toEqual([
+      ["2026-11-30", "2026-12-06", 5],
+      ["2026-12-07", "2026-12-13", 5],
+    ]);
+    const months = buildBuckets("month", "2027-02-01", 1);
+    expect([months[0].end, months[0].workingDays]).toEqual(["2027-02-28", 20]);
+    expect(shiftStart("week", "2026-11-02", 1)).toBe("2027-05-03");
+  });
+});
+
+describe("itemSpan", () => {
+  it("uses start to due, a lone date as one day, and keeps overdue open work running to today", () => {
+    expect(itemSpan({ start_date: "2026-12-03", target_date: "2026-12-08" }, TODAY)).toEqual({
+      start: "2026-12-03",
+      end: "2026-12-08",
+    });
+    expect(itemSpan({ start_date: null, target_date: "2026-12-09" }, TODAY)).toEqual({
+      start: "2026-12-09",
+      end: "2026-12-09",
+    });
+    expect(itemSpan({ start_date: "2026-11-20", target_date: "2026-11-25" }, TODAY)).toEqual({
+      start: "2026-11-20",
+      end: TODAY,
+    });
+    expect(itemSpan({ start_date: null, target_date: null }, TODAY)).toBeNull();
+  });
+});
+
+describe("computeLoad", () => {
+  const days = buildBuckets("day", "2026-11-30", 7);
+  const weeks = buildBuckets("week", "2026-11-30", 2);
+
+  it("counts work items in parallel per person and day", () => {
+    const load = computeLoad(
+      [
+        item("a", "2026-11-30", "2026-12-04", ["ann"]),
+        item("b", "2026-12-02", "2026-12-03", ["ann", "bob"]),
+        item("c", null, null, ["bob"]),
+        item("d", "2026-12-01", "2026-12-01", ["someone-else"]),
+      ],
+      ["ann", "bob"],
+      days,
+      TODAY
+    );
+    expect(days.map((b) => load.ann.cells[b.key].load)).toEqual([1, 1, 2, 2, 1, 0, 0]);
+    expect(load.ann.cells["2026-12-02"].itemIds).toEqual(["a", "b"]);
+    expect(load.bob.undatedIds).toEqual(["c"]);
+    expect(load.bob.cells["2026-12-03"].load).toBe(1);
+  });
+
+  it("averages over the working days of a week", () => {
+    const load = computeLoad(
+      [item("a", "2026-11-30", "2026-12-04", ["ann"]), item("b", "2026-12-02", "2026-12-03", ["ann"])],
+      ["ann"],
+      weeks,
+      TODAY
+    );
+    expect(load.ann.cells["2026-11-30"].load).toBeCloseTo(1.4);
+    expect(load.ann.cells["2026-12-07"].load).toBe(0);
+    expect(load.ann.average).toBeCloseTo(0.7);
+  });
+
+  it("counts weekend-only work as one day", () => {
+    const load = computeLoad([item("w", "2026-12-05", "2026-12-05", ["ann"])], ["ann"], days, TODAY);
+    expect(load.ann.cells["2026-12-05"].itemIds).toEqual(["w"]);
+  });
+});
+
+describe("loadLevel", () => {
+  it("bins load into six levels", () => {
+    expect([0, 0.4, 1, 1.5, 3, 4.5, 7].map(loadLevel)).toEqual([0, 1, 1, 2, 3, 4, 5]);
+  });
+});
