@@ -347,12 +347,6 @@ export const groupBuckets = (
   return groups;
 };
 
-/** Alternating band for the weeks of the day view (0 or 1), so each Monday-to-Sunday reads as a block. */
-export const weekBand = (iso: string): number => {
-  const weeks = Math.floor((toDate(mondayOf(iso)).getTime() - toDate("2024-01-01").getTime()) / (7 * 86_400_000));
-  return ((weeks % 2) + 2) % 2;
-};
-
 const weekday = (iso: string) => toDate(iso).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" });
 
 /** How a cell's number came about, in words: "Up to 2 at once · Mon–Wed 2, Thu–Fri 1". */

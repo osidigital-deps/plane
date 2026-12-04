@@ -45,7 +45,6 @@ import {
   shiftStart,
   todayIso,
   viewStart,
-  weekBand,
 } from "./workload-utils";
 
 const UNITS: { key: TWorkloadUnit; label: string }[] = [
@@ -454,7 +453,7 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                       title={bucketTitle(unit, bucket)}
                       className={`font-normal sticky top-6 z-10 border-b border-subtle px-0 py-1 text-center ${
                         startsGroup(bucket) ? "border-l" : ""
-                      } ${isToday ? "bg-accent-primary/10 text-accent-primary" : weekend ? "bg-layer-2 text-placeholder" : "bg-surface-1 text-tertiary"}`}
+                      } ${isToday ? "bg-accent-primary/10 text-accent-primary" : weekend ? "bg-layer-3 text-placeholder" : "bg-surface-1 text-tertiary"}`}
                       style={{ minWidth: cellWidth, width: cellWidth }}
                     >
                       {unit === "day" && (
@@ -538,14 +537,8 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                       const lightText = late ? lateTextIsLight(late, dark) : levelTextIsLight(level, dark);
                       const weekend = unit === "day" && !isWorkingDay(bucket.start);
                       const isSelected = selected?.memberId === memberId && selected?.bucketKey === bucket.key;
-                      // day view: weekends darker, alternate weeks banded, a line at each Monday
-                      const shade = containsToday(bucket)
-                        ? "bg-accent-primary/5"
-                        : weekend
-                          ? "bg-layer-2"
-                          : unit === "day" && weekBand(bucket.start) === 1
-                            ? "bg-layer-1"
-                            : "";
+                      // day view: weekends grayed out, a line at each Monday; weekdays stay plain
+                      const shade = containsToday(bucket) ? "bg-accent-primary/5" : weekend ? "bg-layer-3" : "";
                       return (
                         <td
                           key={bucket.key}

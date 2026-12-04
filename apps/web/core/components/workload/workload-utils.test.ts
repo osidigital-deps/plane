@@ -23,7 +23,6 @@ import {
   mondayOf,
   shiftStart,
   viewStart,
-  weekBand,
   workingDaysBetween,
 } from "./workload-utils";
 
@@ -227,9 +226,7 @@ describe("headers and explanations", () => {
     expect(groupBuckets("month", buildBuckets("month", "2026-11-01", 3)).map((g) => g.label)).toEqual(["2026", "2027"]);
   });
 
-  it("alternates week bands and explains a week by its days", () => {
-    expect(weekBand("2026-11-30")).toBe(weekBand("2026-12-06"));
-    expect(weekBand("2026-11-30")).not.toBe(weekBand("2026-12-07"));
+  it("explains a week by its days", () => {
     const [week] = buildBuckets("week", "2026-12-07", 1);
     const cell = computeLoad(
       [item("a", "2026-12-07", "2026-12-09", ["p"]), item("b", "2026-12-08", "2026-12-09", ["p"])],
