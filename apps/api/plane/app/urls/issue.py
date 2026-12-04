@@ -26,6 +26,11 @@ from plane.app.views import (
     TeamMetricsEndpoint,
     IssueHoldEndpoint,
     IssueMoveEndpoint,
+    IssueWorkLogEndpoint,
+    TimesheetReportEndpoint,
+    TimesheetReviewEndpoint,
+    TimesheetSubmitEndpoint,
+    TimesheetWeekEndpoint,
     CustomPropertyViewSet,
     IssueCustomPropertyValueEndpoint,
     ProjectCustomPropertyValuesEndpoint,
@@ -342,5 +347,31 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/move/",
         IssueMoveEndpoint.as_view(),
         name="project-issue-move",
+    ),
+    # timesheets (fork)
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/work-logs/",
+        IssueWorkLogEndpoint.as_view(),
+        name="project-issue-work-logs",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/timesheets/week/",
+        TimesheetWeekEndpoint.as_view(),
+        name="project-timesheet-week",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/timesheets/week/submit/",
+        TimesheetSubmitEndpoint.as_view(),
+        name="project-timesheet-submit",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/timesheets/review/",
+        TimesheetReviewEndpoint.as_view(),
+        name="project-timesheet-review",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/timesheets/report/",
+        TimesheetReportEndpoint.as_view(),
+        name="project-timesheet-report",
     ),
 ]

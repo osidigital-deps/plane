@@ -5,7 +5,7 @@
  */
 
 import { observer } from "mobx-react";
-import { CirclePause, Crown } from "lucide-react";
+import { CirclePause, Crown, Timer } from "lucide-react";
 // i18n
 import { useTranslation } from "@plane/i18n";
 // ui icons
@@ -44,6 +44,7 @@ import { IssueCustomProperties } from "../issue-detail/custom-properties";
 import { IssueLabel } from "../issue-detail/label";
 import { IssueModuleSelect } from "../issue-detail/module-select";
 import { HoldControl } from "@/components/team-metrics/hold-control";
+import { IssueTimeLog } from "@/components/timesheets/issue-time-log";
 
 function LeadIcon({ className }: { className?: string }) {
   return <Crown className={className} />;
@@ -51,6 +52,10 @@ function LeadIcon({ className }: { className?: string }) {
 
 function HoldIcon({ className }: { className?: string }) {
   return <CirclePause className={className} />;
+}
+
+function TimeLogIcon({ className }: { className?: string }) {
+  return <Timer className={className} />;
 }
 
 interface IPeekOverviewProperties {
@@ -248,6 +253,10 @@ export const PeekOverviewProperties = observer(function PeekOverviewProperties(p
               clearIconClassName="h-3 w-3 hidden group-hover:inline text-primary"
             />
           </div>
+        </SidebarPropertyListItem>
+
+        <SidebarPropertyListItem icon={TimeLogIcon} label="Time logged">
+          <IssueTimeLog workspaceSlug={workspaceSlug} projectId={projectId} issueId={issueId} disabled={disabled} />
         </SidebarPropertyListItem>
 
         {isEstimateEnabled && (

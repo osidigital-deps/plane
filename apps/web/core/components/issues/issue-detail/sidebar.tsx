@@ -5,7 +5,7 @@
  */
 
 import { observer } from "mobx-react";
-import { CirclePause, Crown } from "lucide-react";
+import { CirclePause, Crown, Timer } from "lucide-react";
 // i18n
 import { useTranslation } from "@plane/i18n";
 // ui
@@ -45,6 +45,7 @@ import { IssueCustomProperties } from "./custom-properties";
 import { IssueLabel } from "./label";
 import { IssueModuleSelect } from "./module-select";
 import type { TIssueOperations } from "./root";
+import { IssueTimeLog } from "@/components/timesheets/issue-time-log";
 
 function LeadIcon({ className }: { className?: string }) {
   return <Crown className={className} />;
@@ -52,6 +53,10 @@ function LeadIcon({ className }: { className?: string }) {
 
 function HoldIcon({ className }: { className?: string }) {
   return <CirclePause className={className} />;
+}
+
+function TimeLogIcon({ className }: { className?: string }) {
+  return <Timer className={className} />;
 }
 
 type Props = {
@@ -246,6 +251,15 @@ export const IssueDetailsSidebar = observer(function IssueDetailsSidebar(props: 
                   clearIconClassName="h-3 w-3 hidden group-hover:inline text-primary"
                 />
               </div>
+            </SidebarPropertyListItem>
+
+            <SidebarPropertyListItem icon={TimeLogIcon} label="Time logged">
+              <IssueTimeLog
+                workspaceSlug={workspaceSlug}
+                projectId={projectId}
+                issueId={issueId}
+                disabled={!isEditable}
+              />
             </SidebarPropertyListItem>
 
             {projectId && areEstimateEnabledByProjectId(projectId) && (

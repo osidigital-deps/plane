@@ -47,6 +47,7 @@ from plane.db.models import (
     IssueSubscriber,
     IssueVersion,
     IssueVote,
+    IssueWorkLog,
     Label,
     ModuleIssue,
     Notification,
@@ -384,6 +385,7 @@ def _rehome_rows(plan):
         IssueVote,
         IssueVersion,
         IssueDescriptionVersion,
+        IssueWorkLog,
     ):
         _all(model).filter(issue_id__in=ids).update(**target_fields)
     comment_ids = list(_all(IssueComment).filter(issue_id__in=ids).values_list("id", flat=True))

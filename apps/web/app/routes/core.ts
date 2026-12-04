@@ -147,6 +147,13 @@ export const coreRoutes: RouteConfigEntry[] = [
               "./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/planner/page.tsx"
             ),
           ]),
+          // Timesheets (hours against work items, weekly submit and approve)
+          layout("./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/timesheets/layout.tsx", [
+            route(
+              ":workspaceSlug/projects/:projectId/timesheets",
+              "./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/timesheets/page.tsx"
+            ),
+          ]),
           // Team pulse (leads, delays, holds, parallel work)
           layout("./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/team/layout.tsx", [
             route(
