@@ -49,6 +49,7 @@ import {
   fromDay,
   idsBetween,
   isWeekend,
+  fitColumnsToWidth,
   resolveColumnWidths,
   runInBatches,
   shiftDates,
@@ -111,6 +112,9 @@ const COLUMNS = [
   { key: "days", label: "Days", width: 52 },
 ] as const;
 type TColumnKey = (typeof COLUMNS)[number]["key"];
+const COLUMN_KEYS = COLUMNS.map((column) => column.key);
+// how much of the timeline stays in view when the sheet is dragged wider
+const MIN_TIMELINE_WIDTH = 120;
 
 type TPrefs = { levels: TPlannerGroupKey[]; zoom: TZoom; hideDone: boolean; widths?: Record<string, number> };
 const DEFAULT_PREFS: TPrefs = { levels: ["lead", "assignee"], zoom: "week", hideDone: false };
@@ -233,14 +237,18 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   ) as Record<TColumnKey, number>;
   const gridWidth = COLUMNS.reduce((sum, column) => sum + widths[column.key], 0);
 
-  const startColumnResize = (key: TColumnKey, event: ReactPointerEvent<HTMLDivElement>) => {
+  /** Drag to change column widths; `next` turns the distance moved into new widths. */
+  const startWidthDrag = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    next: (base: Record<TColumnKey, number>, dx: number) => Record<string, number>
+  ) => {
     event.preventDefault();
     event.stopPropagation();
     const startX = event.clientX;
     const base = { ...widths };
     let latest: Record<string, number> = base;
     const onMove = (moveEvent: PointerEvent) => {
-      latest = { ...base, [key]: clampColumnWidth(base[key] + moveEvent.clientX - startX) };
+      latest = next(base, moveEvent.clientX - startX);
       setLiveWidths(latest);
     };
     const onUp = () => {
@@ -255,6 +263,19 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     document.body.style.userSelect = "none";
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+  };
+
+  const startColumnResize = (key: TColumnKey, event: ReactPointerEvent<HTMLDivElement>) =>
+    startWidthDrag(event, (base, dx) => ({ ...base, [key]: clampColumnWidth(base[key] + dx) }));
+
+  // the divider between the sheet and the timeline: the work item column takes the change first;
+  // always leave some of the timeline showing
+  const startSheetResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const visible = scrollRef.current?.clientWidth ?? window.innerWidth;
+    startWidthDrag(event, (base, dx) => {
+      const current = COLUMN_KEYS.reduce((sum, key) => sum + base[key], 0);
+      return fitColumnsToWidth(base, COLUMN_KEYS, Math.min(visible - MIN_TIMELINE_WIDTH, current + dx), "name");
+    });
   };
 
   const resetColumnWidth = (key: TColumnKey) => {
@@ -760,398 +781,419 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
       </div>
 
       {/* sheet + timeline */}
-      <div
-        ref={scrollRef}
-        className="relative flex-1 overflow-auto"
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={() => setDrag(null)}
-      >
-        {isLoading && !issues && <p className="p-4 text-body-sm-regular text-tertiary">Loading work items...</p>}
-        {issues && (
-          <div style={{ width: gridWidth + timelineWidth }} className="relative">
-            {/* header */}
-            <div className="sticky top-0 z-20 flex bg-surface-1" style={{ height: HEADER_HEIGHT }}>
-              <div
-                className="sticky left-0 z-30 flex items-end border-r border-b border-subtle bg-surface-1"
-                style={{ width: gridWidth }}
-              >
-                {COLUMNS.map((column) => (
-                  <div
-                    key={column.key}
-                    className="relative flex-shrink-0 truncate px-2 pb-1.5 text-caption-sm-medium text-tertiary"
-                    style={{ width: widths[column.key] }}
-                  >
-                    {column.label}
-                    {/* drag to resize, double-click to reset */}
+      <div className="relative flex min-h-0 flex-1">
+        <div
+          ref={scrollRef}
+          className="relative min-w-0 flex-1 overflow-auto"
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => setDrag(null)}
+        >
+          {isLoading && !issues && <p className="p-4 text-body-sm-regular text-tertiary">Loading work items...</p>}
+          {issues && (
+            <div style={{ width: gridWidth + timelineWidth }} className="relative">
+              {/* header */}
+              <div className="sticky top-0 z-20 flex bg-surface-1" style={{ height: HEADER_HEIGHT }}>
+                <div
+                  className="sticky left-0 z-30 flex items-end border-r border-b border-subtle bg-surface-1"
+                  style={{ width: gridWidth }}
+                >
+                  {COLUMNS.map((column) => (
                     <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={`Resize ${column.label} column`}
-                      title="Drag to resize, double-click to reset"
-                      onPointerDown={(event) => startColumnResize(column.key, event)}
-                      onDoubleClick={() => resetColumnWidth(column.key)}
-                      className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize hover:bg-accent-primary/40"
-                    />
-                  </div>
-                ))}
-              </div>
-              <div className="relative border-b border-subtle" style={{ width: timelineWidth }}>
-                {monthMarks.map((mark) => (
-                  <div
-                    key={mark.day}
-                    className="absolute top-1 truncate border-l border-subtle pl-1 text-caption-sm-medium text-secondary"
-                    style={{ left: xOf(mark.day) }}
-                  >
-                    {mark.label}
-                  </div>
-                ))}
-                {tickDays.map((day) => (
-                  <div
-                    key={day}
-                    className={`absolute bottom-1 text-center text-caption-xs-regular ${
-                      day === today ? "font-semibold text-accent-primary" : "text-tertiary"
-                    }`}
-                    style={{ left: xOf(day), width: prefs.zoom === "day" ? pxPerDay : pxPerDay * 7 }}
-                  >
-                    {prefs.zoom === "day" ? fromDay(day).slice(8) : fromDay(day).slice(5).replace("-", "/")}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* body background: weekends + today line */}
-            <div
-              className="pointer-events-none absolute"
-              style={{ left: gridWidth, top: HEADER_HEIGHT, width: timelineWidth, height: rows.length * ROW_HEIGHT }}
-            >
-              {prefs.zoom === "day" &&
-                Array.from({ length: totalDays }, (_, i) => rangeStart + i)
-                  .filter(isWeekend)
-                  .map((day) => (
+                      key={column.key}
+                      className="relative flex-shrink-0 truncate px-2 pb-1.5 text-caption-sm-medium text-tertiary"
+                      style={{ width: widths[column.key] }}
+                    >
+                      {column.label}
+                      {/* drag to resize, double-click to reset */}
+                      <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={`Resize ${column.label} column`}
+                        title="Drag to resize, double-click to reset"
+                        onPointerDown={(event) => startColumnResize(column.key, event)}
+                        onDoubleClick={() => resetColumnWidth(column.key)}
+                        className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize hover:bg-accent-primary/40"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="relative border-b border-subtle" style={{ width: timelineWidth }}>
+                  {monthMarks.map((mark) => (
+                    <div
+                      key={mark.day}
+                      className="absolute top-1 truncate border-l border-subtle pl-1 text-caption-sm-medium text-secondary"
+                      style={{ left: xOf(mark.day) }}
+                    >
+                      {mark.label}
+                    </div>
+                  ))}
+                  {tickDays.map((day) => (
                     <div
                       key={day}
-                      className="absolute top-0 h-full bg-layer-1"
-                      style={{ left: xOf(day), width: pxPerDay }}
-                    />
-                  ))}
-              <div
-                className="absolute top-0 h-full w-px bg-accent-primary"
-                style={{ left: xOf(today) + pxPerDay / 2 }}
-                title="Today"
-              />
-            </div>
-
-            {rows.length === 0 && (
-              <p className="sticky left-0 p-4 text-body-sm-regular text-tertiary">No work items match.</p>
-            )}
-
-            {rows.map((row, rowIndex) => {
-              const band = bandColor(bands[rowIndex]);
-              // a coloured edge on every row of a top-level group, and a tint on its header
-              const edge = band ? `inset 4px 0 0 ${band}` : undefined;
-              const tint = band ? `linear-gradient(${band}1f, ${band}1f)` : undefined;
-              if (row.kind === "group") {
-                const { rollup } = row;
-                const progress = rollup.total ? Math.round((rollup.done / rollup.total) * 100) : 0;
-                const isTop = row.depth === 0;
-                return (
-                  <div key={row.key} className="group/header flex" style={{ height: ROW_HEIGHT }}>
-                    <div
-                      className={`sticky left-0 z-10 flex items-center gap-2 border-r border-b border-subtle bg-layer-1 pr-2 text-primary ${
-                        isTop ? "text-body-xs-semibold" : "text-body-xs-medium"
+                      className={`absolute bottom-1 text-center text-caption-xs-regular ${
+                        day === today ? "font-semibold text-accent-primary" : "text-tertiary"
                       }`}
+                      style={{ left: xOf(day), width: prefs.zoom === "day" ? pxPerDay : pxPerDay * 7 }}
+                    >
+                      {prefs.zoom === "day" ? fromDay(day).slice(8) : fromDay(day).slice(5).replace("-", "/")}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* body background: weekends + today line */}
+              <div
+                className="pointer-events-none absolute"
+                style={{ left: gridWidth, top: HEADER_HEIGHT, width: timelineWidth, height: rows.length * ROW_HEIGHT }}
+              >
+                {prefs.zoom === "day" &&
+                  Array.from({ length: totalDays }, (_, i) => rangeStart + i)
+                    .filter(isWeekend)
+                    .map((day) => (
+                      <div
+                        key={day}
+                        className="absolute top-0 h-full bg-layer-1"
+                        style={{ left: xOf(day), width: pxPerDay }}
+                      />
+                    ))}
+                <div
+                  className="absolute top-0 h-full w-px bg-accent-primary"
+                  style={{ left: xOf(today) + pxPerDay / 2 }}
+                  title="Today"
+                />
+              </div>
+
+              {rows.length === 0 && (
+                <p className="sticky left-0 p-4 text-body-sm-regular text-tertiary">No work items match.</p>
+              )}
+
+              {rows.map((row, rowIndex) => {
+                const band = bandColor(bands[rowIndex]);
+                // a coloured edge on every row of a top-level group, and a tint on its header
+                const edge = band ? `inset 4px 0 0 ${band}` : undefined;
+                const tint = band ? `linear-gradient(${band}1f, ${band}1f)` : undefined;
+                if (row.kind === "group") {
+                  const { rollup } = row;
+                  const progress = rollup.total ? Math.round((rollup.done / rollup.total) * 100) : 0;
+                  const isTop = row.depth === 0;
+                  return (
+                    <div key={row.key} className="group/header flex" style={{ height: ROW_HEIGHT }}>
+                      <div
+                        className={`sticky left-0 z-10 flex items-center gap-2 border-r border-b border-subtle bg-layer-1 pr-2 text-primary ${
+                          isTop ? "text-body-xs-semibold" : "text-body-xs-medium"
+                        }`}
+                        style={{
+                          width: gridWidth,
+                          paddingLeft: 8 + row.depth * 16,
+                          boxShadow: edge,
+                          backgroundImage: isTop ? tint : undefined,
+                        }}
+                      >
+                        <GroupCheckbox
+                          ids={row.issueIds}
+                          selected={selected}
+                          onToggle={() => setSelected((current) => toggleMany(current, row.issueIds))}
+                        />
+                        <button
+                          type="button"
+                          aria-label={row.collapsed ? "Expand group" : "Collapse group"}
+                          aria-expanded={!row.collapsed}
+                          onClick={() => toggleGroup(row.key)}
+                          className="flex size-5 items-center justify-center rounded-sm hover:bg-layer-2"
+                        >
+                          {row.collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                        </button>
+                        <span className="min-w-0 truncate">{renderGroupLabel(row)}</span>
+                        <span className="text-caption-sm-regular text-tertiary">{rollup.total}</span>
+                        <span className="ml-auto flex items-center gap-2 text-caption-sm-regular text-tertiary">
+                          {rollup.late > 0 && <span className="text-danger-primary">{rollup.late} late</span>}
+                          {rollup.onHold > 0 && (
+                            <span style={{ color: BAR_STYLE.on_hold.fill }}>{rollup.onHold} held</span>
+                          )}
+                          <span title="Done">{progress}%</span>
+                        </span>
+                      </div>
+                      <div
+                        className="relative border-b border-subtle bg-layer-1/50"
+                        style={{ width: timelineWidth, backgroundImage: isTop ? tint : undefined }}
+                      >
+                        {rollup.start !== null && rollup.end !== null && (
+                          <div
+                            className={`absolute overflow-hidden rounded-full bg-layer-3 ${
+                              row.groupBy === "parent" && row.value !== NONE_VALUE ? "top-2.5 h-4" : "top-3 h-2.5"
+                            }`}
+                            style={{
+                              left: xOf(rollup.start),
+                              width: Math.max(pxPerDay, (rollup.end - rollup.start + 1) * pxPerDay),
+                            }}
+                            title={`${fromDay(rollup.start)} → ${fromDay(rollup.end)} · ${progress}% done`}
+                          >
+                            <div
+                              className="h-full"
+                              style={{ width: `${progress}%`, backgroundColor: band ?? "#46A758", opacity: 0.75 }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
+                const { issue } = row;
+                const state = issue.state_id ? states[issue.state_id] : undefined;
+                const status = barStatus(issue, state, today);
+                const [start, end] = datesFor(issue);
+                const barStart = start ?? end;
+                const barEnd = end ?? start;
+                const style = BAR_STYLE[status];
+                const isOpen = status !== "done" && status !== "cancelled";
+                const days = workingDays(start, end);
+                const actualEnd = toDay(issue.actual_end_date);
+                const isSelected = selected.has(issue.id);
+                const finishedLate = actualEnd !== null && end !== null && actualEnd > end;
+
+                return (
+                  <div key={row.key} className="group flex" style={{ height: ROW_HEIGHT }}>
+                    {/* sheet cells */}
+                    <div
+                      className="sticky left-0 z-10 flex items-center border-r border-b border-subtle bg-surface-1 group-hover:bg-layer-1 focus-within:z-[15] hover:z-[15]"
                       style={{
                         width: gridWidth,
-                        paddingLeft: 8 + row.depth * 16,
                         boxShadow: edge,
-                        backgroundImage: isTop ? tint : undefined,
+                        backgroundImage: isSelected
+                          ? "linear-gradient(rgba(62,99,221,.14), rgba(62,99,221,.14))"
+                          : undefined,
                       }}
                     >
-                      <GroupCheckbox
-                        ids={row.issueIds}
-                        selected={selected}
-                        onToggle={() => setSelected((current) => toggleMany(current, row.issueIds))}
-                      />
-                      <button
-                        type="button"
-                        aria-label={row.collapsed ? "Expand group" : "Collapse group"}
-                        aria-expanded={!row.collapsed}
-                        onClick={() => toggleGroup(row.key)}
-                        className="flex size-5 items-center justify-center rounded-sm hover:bg-layer-2"
+                      <div
+                        className="flex min-w-0 items-center gap-1.5 px-2"
+                        style={{ width: widths.name, paddingLeft: 8 + row.depth * 16 }}
                       >
-                        {row.collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-                      </button>
-                      <span className="min-w-0 truncate">{renderGroupLabel(row)}</span>
-                      <span className="text-caption-sm-regular text-tertiary">{rollup.total}</span>
-                      <span className="ml-auto flex items-center gap-2 text-caption-sm-regular text-tertiary">
-                        {rollup.late > 0 && <span className="text-danger-primary">{rollup.late} late</span>}
-                        {rollup.onHold > 0 && (
-                          <span style={{ color: BAR_STYLE.on_hold.fill }}>{rollup.onHold} held</span>
-                        )}
-                        <span title="Done">{progress}%</span>
-                      </span>
-                    </div>
-                    <div
-                      className="relative border-b border-subtle bg-layer-1/50"
-                      style={{ width: timelineWidth, backgroundImage: isTop ? tint : undefined }}
-                    >
-                      {rollup.start !== null && rollup.end !== null && (
-                        <div
-                          className={`absolute overflow-hidden rounded-full bg-layer-3 ${
-                            row.groupBy === "parent" && row.value !== NONE_VALUE ? "top-2.5 h-4" : "top-3 h-2.5"
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${project?.identifier}-${issue.sequence_id}`}
+                          checked={isSelected}
+                          onChange={() => undefined}
+                          onClick={(event) => onRowCheck(issue.id, event.shiftKey)}
+                          className={`size-3.5 flex-shrink-0 cursor-pointer accent-[#3E63DD] ${
+                            selected.size > 0 ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"
                           }`}
-                          style={{
-                            left: xOf(rollup.start),
-                            width: Math.max(pxPerDay, (rollup.end - rollup.start + 1) * pxPerDay),
-                          }}
-                          title={`${fromDay(rollup.start)} → ${fromDay(rollup.end)} · ${progress}% done`}
+                        />
+                        <span className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: style.fill }} />
+                        <button
+                          type="button"
+                          onClick={() => openIssue(issue)}
+                          className="min-w-0 truncate text-left text-body-xs-regular text-primary hover:underline"
+                          title={issue.name}
                         >
-                          <div
-                            className="h-full"
-                            style={{ width: `${progress}%`, backgroundColor: band ?? "#46A758", opacity: 0.75 }}
-                          />
-                        </div>
+                          <span className="text-tertiary">
+                            {project?.identifier}-{issue.sequence_id}
+                          </span>{" "}
+                          {issue.name}
+                        </button>
+                      </div>
+                      <div style={{ width: widths.lead }} className="px-1">
+                        <MemberDropdown
+                          value={issue.lead_id ?? null}
+                          onChange={(value) => void patchIssue(issue.id, { lead_id: value })}
+                          projectId={projectId}
+                          multiple={false}
+                          showUserDetails
+                          placeholder="Lead"
+                          buttonVariant="transparent-with-text"
+                          buttonClassName="text-caption-sm-regular"
+                          buttonContainerClassName="w-full text-left"
+                          renderByDefault={false}
+                        />
+                      </div>
+                      <div style={{ width: widths.assignees }} className="px-1">
+                        <MemberDropdown
+                          value={issue.assignee_ids ?? []}
+                          onChange={(value) => void patchIssue(issue.id, { assignee_ids: value })}
+                          projectId={projectId}
+                          multiple
+                          placeholder="Assign"
+                          buttonVariant={
+                            issue.assignee_ids?.length > 1 ? "transparent-without-text" : "transparent-with-text"
+                          }
+                          buttonClassName="text-caption-sm-regular"
+                          buttonContainerClassName="w-full text-left"
+                          renderByDefault={false}
+                        />
+                      </div>
+                      <div style={{ width: widths.state }} className="px-1">
+                        <StateDropdown
+                          value={issue.state_id ?? undefined}
+                          onChange={(value) => void patchIssue(issue.id, { state_id: value })}
+                          projectId={projectId}
+                          buttonVariant="transparent-with-text"
+                          buttonClassName="text-caption-sm-regular"
+                          buttonContainerClassName="w-full text-left"
+                          renderByDefault={false}
+                        />
+                      </div>
+                      <div style={{ width: widths.start }} className="px-1">
+                        <DateDropdown
+                          value={start === null ? null : fromDay(start)}
+                          onChange={(value) =>
+                            void patchIssue(issue.id, { start_date: value ? fromDay(toDay(localIso(value))!) : null })
+                          }
+                          maxDate={end !== null ? new Date(`${fromDay(end)}T00:00:00`) : undefined}
+                          placeholder="Start"
+                          buttonVariant="transparent-with-text"
+                          buttonClassName="text-caption-sm-regular"
+                          buttonContainerClassName="w-full text-left"
+                          renderByDefault={false}
+                        />
+                      </div>
+                      <div style={{ width: widths.due }} className="px-1">
+                        <DateDropdown
+                          value={end === null ? null : fromDay(end)}
+                          onChange={(value) =>
+                            void patchIssue(issue.id, { target_date: value ? fromDay(toDay(localIso(value))!) : null })
+                          }
+                          minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
+                          placeholder="Due"
+                          buttonVariant="transparent-with-text"
+                          buttonClassName={`text-caption-sm-regular ${status === "late" ? "text-danger-primary" : ""}`}
+                          buttonContainerClassName="w-full text-left"
+                          renderByDefault={false}
+                        />
+                      </div>
+                      <div style={{ width: widths.actual }} className="px-1">
+                        <DateDropdown
+                          value={issue.actual_end_date ?? null}
+                          onChange={(value) =>
+                            void patchIssue(issue.id, {
+                              actual_end_date: value ? fromDay(toDay(localIso(value))!) : null,
+                            })
+                          }
+                          minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
+                          placeholder="—"
+                          buttonVariant="transparent-with-text"
+                          buttonClassName={`text-caption-sm-regular ${finishedLate ? "text-danger-primary" : ""}`}
+                          buttonContainerClassName="w-full text-left"
+                          renderByDefault={false}
+                        />
+                      </div>
+                      <div
+                        style={{ width: widths.days }}
+                        className="px-2 text-right text-caption-sm-regular text-tertiary"
+                        title="Working days"
+                      >
+                        {days ?? "–"}
+                      </div>
+                    </div>
+
+                    {/* timeline cell */}
+                    <div
+                      className="relative border-b border-subtle"
+                      style={{ width: timelineWidth }}
+                      onDoubleClick={(event) => {
+                        if (barStart !== null) return;
+                        const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+                        const day = rangeStart + Math.floor((event.clientX - rect.left) / pxPerDay);
+                        void patchIssue(issue.id, { start_date: fromDay(day), target_date: fromDay(day) });
+                      }}
+                    >
+                      {/* when the work actually finished: a flag, red when it was after the due date */}
+                      {actualEnd !== null && (
+                        <div
+                          className="pointer-events-none absolute top-1 h-7 w-0.5 rounded-full"
+                          style={{
+                            left: xOf(actualEnd) + pxPerDay / 2 - 1,
+                            backgroundColor: finishedLate ? "#E5484D" : "#46A758",
+                          }}
+                          title={`Finished ${fromDay(actualEnd)}`}
+                        />
+                      )}
+                      {barStart !== null && barEnd !== null && (
+                        <>
+                          {/* late tail: from the due date to today */}
+                          {isOpen && status === "late" && end !== null && end < today && (
+                            <div
+                              className="absolute top-[13px] h-2.5 rounded-r-sm"
+                              style={{
+                                left: xOf(end + 1),
+                                width: (today - end) * pxPerDay,
+                                backgroundImage:
+                                  "repeating-linear-gradient(45deg, rgba(229,72,77,.45) 0 4px, transparent 4px 8px)",
+                              }}
+                              title={`${today - end} days past due`}
+                            />
+                          )}
+                          {start === null || end === null ? (
+                            // a single date: draw a milestone diamond
+                            <div
+                              className="absolute top-[11px] size-3.5 rotate-45 cursor-grab rounded-[2px]"
+                              style={{ left: xOf(barStart) + pxPerDay / 2 - 7, backgroundColor: style.fill }}
+                              onPointerDown={(event) => onBarPointerDown(event, issue.id, "move")}
+                              title={`${issue.name} · ${fromDay(barStart)}`}
+                            />
+                          ) : (
+                            <div
+                              className="shadow-sm absolute top-2 flex h-5 cursor-grab items-center overflow-hidden rounded-md text-caption-xs-medium text-white"
+                              style={{
+                                left: xOf(barStart),
+                                width: Math.max(pxPerDay, (barEnd - barStart + 1) * pxPerDay),
+                                backgroundColor: style.fill,
+                                backgroundImage:
+                                  status === "on_hold"
+                                    ? "repeating-linear-gradient(135deg, rgba(255,255,255,.25) 0 5px, transparent 5px 10px)"
+                                    : undefined,
+                              }}
+                              onPointerDown={(event) => onBarPointerDown(event, issue.id, "move")}
+                              title={`${issue.name} · ${fromDay(barStart)} → ${fromDay(barEnd)} · ${style.label}`}
+                            >
+                              <span
+                                className="h-full w-1.5 flex-shrink-0 cursor-ew-resize bg-black/10"
+                                onPointerDown={(event) => onBarPointerDown(event, issue.id, "start")}
+                              />
+                              <span className="min-w-0 flex-1 truncate px-1">
+                                {pxPerDay * (barEnd - barStart + 1) > 60 ? issue.name : ""}
+                              </span>
+                              <span
+                                className="h-full w-1.5 flex-shrink-0 cursor-ew-resize bg-black/10"
+                                onPointerDown={(event) => onBarPointerDown(event, issue.id, "end")}
+                              />
+                            </div>
+                          )}
+                          {/* name next to short bars */}
+                          {pxPerDay * (barEnd - barStart + 1) <= 60 && (
+                            <span
+                              className="pointer-events-none absolute top-2.5 truncate text-caption-xs-regular text-secondary"
+                              style={{ left: xOf(barEnd) + pxPerDay + 6, maxWidth: 220 }}
+                            >
+                              {issue.name}
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
                 );
-              }
-
-              const { issue } = row;
-              const state = issue.state_id ? states[issue.state_id] : undefined;
-              const status = barStatus(issue, state, today);
-              const [start, end] = datesFor(issue);
-              const barStart = start ?? end;
-              const barEnd = end ?? start;
-              const style = BAR_STYLE[status];
-              const isOpen = status !== "done" && status !== "cancelled";
-              const days = workingDays(start, end);
-              const actualEnd = toDay(issue.actual_end_date);
-              const isSelected = selected.has(issue.id);
-              const finishedLate = actualEnd !== null && end !== null && actualEnd > end;
-
-              return (
-                <div key={row.key} className="group flex" style={{ height: ROW_HEIGHT }}>
-                  {/* sheet cells */}
-                  <div
-                    className="sticky left-0 z-10 flex items-center border-r border-b border-subtle bg-surface-1 group-hover:bg-layer-1 focus-within:z-[15] hover:z-[15]"
-                    style={{
-                      width: gridWidth,
-                      boxShadow: edge,
-                      backgroundImage: isSelected
-                        ? "linear-gradient(rgba(62,99,221,.14), rgba(62,99,221,.14))"
-                        : undefined,
-                    }}
-                  >
-                    <div
-                      className="flex min-w-0 items-center gap-1.5 px-2"
-                      style={{ width: widths.name, paddingLeft: 8 + row.depth * 16 }}
-                    >
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${project?.identifier}-${issue.sequence_id}`}
-                        checked={isSelected}
-                        onChange={() => undefined}
-                        onClick={(event) => onRowCheck(issue.id, event.shiftKey)}
-                        className={`size-3.5 flex-shrink-0 cursor-pointer accent-[#3E63DD] ${
-                          selected.size > 0 ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"
-                        }`}
-                      />
-                      <span className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: style.fill }} />
-                      <button
-                        type="button"
-                        onClick={() => openIssue(issue)}
-                        className="min-w-0 truncate text-left text-body-xs-regular text-primary hover:underline"
-                        title={issue.name}
-                      >
-                        <span className="text-tertiary">
-                          {project?.identifier}-{issue.sequence_id}
-                        </span>{" "}
-                        {issue.name}
-                      </button>
-                    </div>
-                    <div style={{ width: widths.lead }} className="px-1">
-                      <MemberDropdown
-                        value={issue.lead_id ?? null}
-                        onChange={(value) => void patchIssue(issue.id, { lead_id: value })}
-                        projectId={projectId}
-                        multiple={false}
-                        showUserDetails
-                        placeholder="Lead"
-                        buttonVariant="transparent-with-text"
-                        buttonClassName="text-caption-sm-regular"
-                        buttonContainerClassName="w-full text-left"
-                        renderByDefault={false}
-                      />
-                    </div>
-                    <div style={{ width: widths.assignees }} className="px-1">
-                      <MemberDropdown
-                        value={issue.assignee_ids ?? []}
-                        onChange={(value) => void patchIssue(issue.id, { assignee_ids: value })}
-                        projectId={projectId}
-                        multiple
-                        placeholder="Assign"
-                        buttonVariant={
-                          issue.assignee_ids?.length > 1 ? "transparent-without-text" : "transparent-with-text"
-                        }
-                        buttonClassName="text-caption-sm-regular"
-                        buttonContainerClassName="w-full text-left"
-                        renderByDefault={false}
-                      />
-                    </div>
-                    <div style={{ width: widths.state }} className="px-1">
-                      <StateDropdown
-                        value={issue.state_id ?? undefined}
-                        onChange={(value) => void patchIssue(issue.id, { state_id: value })}
-                        projectId={projectId}
-                        buttonVariant="transparent-with-text"
-                        buttonClassName="text-caption-sm-regular"
-                        buttonContainerClassName="w-full text-left"
-                        renderByDefault={false}
-                      />
-                    </div>
-                    <div style={{ width: widths.start }} className="px-1">
-                      <DateDropdown
-                        value={start === null ? null : fromDay(start)}
-                        onChange={(value) =>
-                          void patchIssue(issue.id, { start_date: value ? fromDay(toDay(localIso(value))!) : null })
-                        }
-                        maxDate={end !== null ? new Date(`${fromDay(end)}T00:00:00`) : undefined}
-                        placeholder="Start"
-                        buttonVariant="transparent-with-text"
-                        buttonClassName="text-caption-sm-regular"
-                        buttonContainerClassName="w-full text-left"
-                        renderByDefault={false}
-                      />
-                    </div>
-                    <div style={{ width: widths.due }} className="px-1">
-                      <DateDropdown
-                        value={end === null ? null : fromDay(end)}
-                        onChange={(value) =>
-                          void patchIssue(issue.id, { target_date: value ? fromDay(toDay(localIso(value))!) : null })
-                        }
-                        minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
-                        placeholder="Due"
-                        buttonVariant="transparent-with-text"
-                        buttonClassName={`text-caption-sm-regular ${status === "late" ? "text-danger-primary" : ""}`}
-                        buttonContainerClassName="w-full text-left"
-                        renderByDefault={false}
-                      />
-                    </div>
-                    <div style={{ width: widths.actual }} className="px-1">
-                      <DateDropdown
-                        value={issue.actual_end_date ?? null}
-                        onChange={(value) =>
-                          void patchIssue(issue.id, {
-                            actual_end_date: value ? fromDay(toDay(localIso(value))!) : null,
-                          })
-                        }
-                        minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
-                        placeholder="—"
-                        buttonVariant="transparent-with-text"
-                        buttonClassName={`text-caption-sm-regular ${finishedLate ? "text-danger-primary" : ""}`}
-                        buttonContainerClassName="w-full text-left"
-                        renderByDefault={false}
-                      />
-                    </div>
-                    <div
-                      style={{ width: widths.days }}
-                      className="px-2 text-right text-caption-sm-regular text-tertiary"
-                      title="Working days"
-                    >
-                      {days ?? "–"}
-                    </div>
-                  </div>
-
-                  {/* timeline cell */}
-                  <div
-                    className="relative border-b border-subtle"
-                    style={{ width: timelineWidth }}
-                    onDoubleClick={(event) => {
-                      if (barStart !== null) return;
-                      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-                      const day = rangeStart + Math.floor((event.clientX - rect.left) / pxPerDay);
-                      void patchIssue(issue.id, { start_date: fromDay(day), target_date: fromDay(day) });
-                    }}
-                  >
-                    {/* when the work actually finished: a flag, red when it was after the due date */}
-                    {actualEnd !== null && (
-                      <div
-                        className="pointer-events-none absolute top-1 h-7 w-0.5 rounded-full"
-                        style={{
-                          left: xOf(actualEnd) + pxPerDay / 2 - 1,
-                          backgroundColor: finishedLate ? "#E5484D" : "#46A758",
-                        }}
-                        title={`Finished ${fromDay(actualEnd)}`}
-                      />
-                    )}
-                    {barStart !== null && barEnd !== null && (
-                      <>
-                        {/* late tail: from the due date to today */}
-                        {isOpen && status === "late" && end !== null && end < today && (
-                          <div
-                            className="absolute top-[13px] h-2.5 rounded-r-sm"
-                            style={{
-                              left: xOf(end + 1),
-                              width: (today - end) * pxPerDay,
-                              backgroundImage:
-                                "repeating-linear-gradient(45deg, rgba(229,72,77,.45) 0 4px, transparent 4px 8px)",
-                            }}
-                            title={`${today - end} days past due`}
-                          />
-                        )}
-                        {start === null || end === null ? (
-                          // a single date: draw a milestone diamond
-                          <div
-                            className="absolute top-[11px] size-3.5 rotate-45 cursor-grab rounded-[2px]"
-                            style={{ left: xOf(barStart) + pxPerDay / 2 - 7, backgroundColor: style.fill }}
-                            onPointerDown={(event) => onBarPointerDown(event, issue.id, "move")}
-                            title={`${issue.name} · ${fromDay(barStart)}`}
-                          />
-                        ) : (
-                          <div
-                            className="shadow-sm absolute top-2 flex h-5 cursor-grab items-center overflow-hidden rounded-md text-caption-xs-medium text-white"
-                            style={{
-                              left: xOf(barStart),
-                              width: Math.max(pxPerDay, (barEnd - barStart + 1) * pxPerDay),
-                              backgroundColor: style.fill,
-                              backgroundImage:
-                                status === "on_hold"
-                                  ? "repeating-linear-gradient(135deg, rgba(255,255,255,.25) 0 5px, transparent 5px 10px)"
-                                  : undefined,
-                            }}
-                            onPointerDown={(event) => onBarPointerDown(event, issue.id, "move")}
-                            title={`${issue.name} · ${fromDay(barStart)} → ${fromDay(barEnd)} · ${style.label}`}
-                          >
-                            <span
-                              className="h-full w-1.5 flex-shrink-0 cursor-ew-resize bg-black/10"
-                              onPointerDown={(event) => onBarPointerDown(event, issue.id, "start")}
-                            />
-                            <span className="min-w-0 flex-1 truncate px-1">
-                              {pxPerDay * (barEnd - barStart + 1) > 60 ? issue.name : ""}
-                            </span>
-                            <span
-                              className="h-full w-1.5 flex-shrink-0 cursor-ew-resize bg-black/10"
-                              onPointerDown={(event) => onBarPointerDown(event, issue.id, "end")}
-                            />
-                          </div>
-                        )}
-                        {/* name next to short bars */}
-                        {pxPerDay * (barEnd - barStart + 1) <= 60 && (
-                          <span
-                            className="pointer-events-none absolute top-2.5 truncate text-caption-xs-regular text-secondary"
-                            style={{ left: xOf(barEnd) + pxPerDay + 6, maxWidth: 220 }}
-                          >
-                            {issue.name}
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+              })}
+            </div>
+          )}
+        </div>
+        {issues && (
+          // the sheet is pinned to the left of the scroll area, so its right edge is always at the sheet width
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the sheet and the timeline"
+            title="Drag to give the sheet or the timeline more room, double-click to reset"
+            onPointerDown={startSheetResize}
+            onDoubleClick={() => updatePrefs({ widths: {} })}
+            className="group absolute top-0 bottom-0 z-40 w-2 -translate-x-1/2 cursor-col-resize"
+            style={{ left: gridWidth }}
+          >
+            <div
+              className={`mx-auto h-full w-0.5 transition-colors group-hover:bg-accent-primary ${
+                liveWidths ? "bg-accent-primary" : "bg-transparent"
+              }`}
+            />
           </div>
         )}
       </div>

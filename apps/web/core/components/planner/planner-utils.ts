@@ -302,6 +302,43 @@ export const MAX_COLUMN_WIDTH = 640;
 export const clampColumnWidth = (width: number): number =>
   Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, width)));
 
+/**
+ * Resize the whole sheet to a total width (dragging the divider between the sheet and the timeline).
+ * The flexible column (the work item name) takes the change first; once it reaches its limit the other
+ * columns share what is left in proportion to their widths, each staying within the column limits.
+ */
+export const fitColumnsToWidth = (
+  widths: Record<string, number>,
+  keys: readonly string[],
+  target: number,
+  flexKey: string
+): Record<string, number> => {
+  const next = { ...widths };
+  const total = () => keys.reduce((sum, key) => sum + next[key], 0);
+  const goal = Math.round(Math.min(keys.length * MAX_COLUMN_WIDTH, Math.max(keys.length * MIN_COLUMN_WIDTH, target)));
+  let delta = goal - total();
+  const flexWidth = clampColumnWidth(next[flexKey] + delta);
+  delta -= flexWidth - next[flexKey];
+  next[flexKey] = flexWidth;
+  for (let pass = 0; pass < 8 && delta !== 0; pass++) {
+    const growing = delta > 0;
+    const adjustable = keys.filter(
+      (key) => key !== flexKey && (growing ? next[key] < MAX_COLUMN_WIDTH : next[key] > MIN_COLUMN_WIDTH)
+    );
+    if (adjustable.length === 0) break;
+    const base = adjustable.reduce((sum, key) => sum + next[key], 0);
+    let used = 0;
+    adjustable.forEach((key, index) => {
+      const share = index === adjustable.length - 1 ? delta - used : Math.round((delta * next[key]) / base);
+      const width = clampColumnWidth(next[key] + share);
+      used += width - next[key];
+      next[key] = width;
+    });
+    delta -= used;
+  }
+  return next;
+};
+
 /** Width of every column: the saved one if there is a valid one, else the default. */
 export const resolveColumnWidths = (
   columns: readonly { key: string; width: number }[],
