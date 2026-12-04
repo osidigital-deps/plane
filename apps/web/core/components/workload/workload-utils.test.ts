@@ -12,9 +12,12 @@ import {
   buildBuckets,
   computeLoad,
   dayStrip,
+  daysEarly,
   daysLate,
   defaultStartFor,
+  earlyLevel,
   explainCell,
+  explainEarly,
   explainLate,
   groupBuckets,
   itemSpan,
@@ -202,6 +205,78 @@ describe("overdue work", () => {
     expect(load.ann.cells["2026-11-23"].lateIds).toEqual([]);
     expect(load.ann.cells["2026-11-30"].lateBy).toBe(0);
     expect(explainLate(load.ann.cells["2026-11-30"])).toBe("");
+  });
+});
+
+describe("finished work", () => {
+  const done = (id: string, start: string | null, due: string | null, on: string, who = ["ann"]) => ({
+    ...item(id, start, due, who),
+    completed_on: on,
+  });
+
+  it("runs from its start to the day it was done, not to today", () => {
+    expect(itemSpan(done("a", "2026-11-02", "2026-11-13", "2026-11-10"), TODAY)).toEqual({
+      start: "2026-11-02",
+      end: "2026-11-10",
+    });
+    // done before it was meant to start: just that day
+    expect(itemSpan(done("b", "2026-11-20", "2026-11-27", "2026-11-18"), TODAY)).toEqual({
+      start: "2026-11-18",
+      end: "2026-11-18",
+    });
+    expect(itemSpan(done("c", null, null, "2026-11-18"), TODAY)).toEqual({ start: "2026-11-18", end: "2026-11-18" });
+  });
+
+  it("measures how early, and grades it", () => {
+    expect(daysEarly(done("a", null, "2026-11-13", "2026-11-13"))).toBe(0);
+    expect(daysEarly(done("a", null, "2026-11-13", "2026-11-10"))).toBe(3); // Tue: Wed, Thu, Fri
+    expect(daysEarly(done("a", null, "2026-11-13", "2026-11-16"))).toBeNull(); // late
+    expect(daysEarly(done("a", null, null, "2026-11-16"))).toBeNull(); // no due date
+    expect(daysEarly(item("open", null, "2026-11-13", ["ann"]))).toBeNull();
+    expect([null, 0, 1, 2, 3, 5, 6, 10, 11].map(earlyLevel)).toEqual([0, 1, 2, 2, 3, 3, 4, 4, 5]);
+  });
+
+  it("turns the column it was done in green, the earlier the darker", () => {
+    const weeks = buildBuckets("week", "2026-11-02", 3);
+    const load = computeLoad(
+      [
+        done("early", "2026-11-02", "2026-11-20", "2026-11-04"), // 12 working days early
+        done("on-day", "2026-11-09", "2026-11-13", "2026-11-13"),
+      ],
+      ["ann"],
+      weeks,
+      TODAY
+    );
+    const [first, second, third] = weeks.map((b) => load.ann.cells[b.key]);
+    expect(first.onTimeIds).toEqual(["early"]);
+    expect(first.earlyBy).toBe(12);
+    expect(earlyLevel(first.earlyBy)).toBe(5);
+    expect(second.onTimeIds).toEqual(["on-day"]);
+    expect(earlyLevel(second.earlyBy)).toBe(1);
+    expect(third.itemIds).toEqual([]); // the early one stopped when it was done
+    expect(explainEarly(first)).toBe("1 done on time · up to 12 working days early");
+    expect(explainEarly(second)).toBe("1 done on time · on the due date");
+    expect(first.lateIds).toEqual([]);
+  });
+
+  it("stays red up to the day work finished late, darker the later", () => {
+    const weeks = buildBuckets("week", "2026-11-09", 3);
+    // due Wed 11 Nov, done Tue 24 Nov: 9 working days late
+    const load = computeLoad([done("slow", "2026-11-09", "2026-11-11", "2026-11-24")], ["ann"], weeks, TODAY);
+    const cells = weeks.map((b) => load.ann.cells[b.key]);
+    expect(cells.map((c) => c.lateBy)).toEqual([2, 7, 9]);
+    expect(cells.map((c) => c.doneLateIds)).toEqual([["slow"], ["slow"], ["slow"]]);
+    expect(cells[2].onTimeIds).toEqual([]);
+    expect(explainLate(cells[2])).toBe("1 done late · up to 9 working days late");
+  });
+
+  it("is history: not on anyone's plate today, and needs no lead", () => {
+    const finishedToday = { ...done("t", "2026-12-01", "2026-12-04", TODAY), lead_id: "bob" };
+    const load = computeLoad([finishedToday], ["ann", "bob"], buildBuckets("week", "2026-11-30", 1), TODAY);
+    expect(load.ann.today).toEqual({ doing: 0, leading: 0, late: 0 });
+    expect(load.bob.today).toEqual({ doing: 0, leading: 0, late: 0 });
+    expect(load.bob.cells["2026-11-30"].ledIds).toEqual([]);
+    expect(load.ann.cells["2026-11-30"].onTimeIds).toEqual(["t"]);
   });
 });
 

@@ -19,6 +19,8 @@ export type TWorkloadItem = {
   lead_id: string | null;
   state: { name: string; group: string; color: string };
   assignee_ids: string[];
+  /** the day it was finished, for finished work; null while it is open */
+  completed_on?: string | null;
 };
 
 export type TBucket = {
@@ -52,6 +54,12 @@ export type TCell = {
   lateIds: string[];
   /** the most working days a work item is past due in the column (its last late day), 0 when none */
   lateBy: number;
+  /** of the late ones, those since finished (late); the rest are still open (overdue) */
+  doneLateIds: string[];
+  /** work items finished in this column on or before their due date */
+  onTimeIds: string[];
+  /** the most working days early among them (0 = finished on the due date) */
+  earlyBy: number;
 };
 
 export type TMemberLoad = {
@@ -151,14 +159,30 @@ export const buildBuckets = (unit: TWorkloadUnit, start: string, count = VIEW[un
 /**
  * The days a work item takes someone's time: from its start to its due date (either one alone is a single
  * day). An open work item whose dates are already past is still on that person's plate, so it runs to today.
+ * A finished one ran from its start to the day it was finished, whatever its due date said.
  */
-export const itemSpan = (item: Pick<TWorkloadItem, "start_date" | "target_date">, today: string) => {
+export const itemSpan = (
+  item: Pick<TWorkloadItem, "start_date" | "target_date"> & { completed_on?: string | null },
+  today: string
+) => {
+  if (item.completed_on) {
+    const end = item.completed_on;
+    const start = item.start_date ?? item.target_date ?? end;
+    return { start: start < end ? start : end, end };
+  }
   let start = item.start_date ?? item.target_date;
   let end = item.target_date ?? item.start_date;
   if (!start || !end) return null;
   if (end < start) [start, end] = [end, start];
   if (end < today) end = today;
   return { start, end };
+};
+
+/** Working days a work item was finished ahead of its due date: 0 on the due date, null when it was late or
+ * has no due date or isn't finished. */
+export const daysEarly = (item: Pick<TWorkloadItem, "target_date"> & { completed_on?: string | null }) => {
+  if (!item.completed_on || !item.target_date || item.completed_on > item.target_date) return null;
+  return workingDaysBetween(addDays(item.completed_on, 1), item.target_date);
 };
 
 /**
@@ -178,15 +202,31 @@ export const computeLoad = (
       const days: TDayCount[] = [];
       for (let day = bucket.start; day <= bucket.end; day = addDays(day, 1))
         days.push({ date: day, count: 0, working: isWorkingDay(day), late: 0, lateBy: 0 });
-      result[memberId].cells[bucket.key] = { peak: 0, days, itemIds: [], ledIds: [], lateIds: [], lateBy: 0 };
+      result[memberId].cells[bucket.key] = {
+        peak: 0,
+        days,
+        itemIds: [],
+        ledIds: [],
+        lateIds: [],
+        lateBy: 0,
+        doneLateIds: [],
+        onTimeIds: [],
+        earlyBy: 0,
+      };
     }
   }
   for (const item of items) {
     const span = itemSpan(item, today);
     const people = item.assignee_ids.filter((id) => result[id]);
-    const runsToday = !!span && span.start <= today && today <= span.end;
-    // the lead oversees it; when they are not also doing it, it shows apart and adds no load
-    const lead = item.lead_id && result[item.lead_id] && !people.includes(item.lead_id) ? item.lead_id : null;
+    const doneOn = item.completed_on ?? null;
+    const finished = !!doneOn;
+    // finished work is history: it isn't on anyone's plate today
+    const runsToday = !finished && !!span && span.start <= today && today <= span.end;
+    const early = daysEarly(item);
+    // the lead oversees it; when they are not also doing it, it shows apart and adds no load. Finished work
+    // needs no overseeing.
+    const lead =
+      !finished && item.lead_id && result[item.lead_id] && !people.includes(item.lead_id) ? item.lead_id : null;
     // something planned only on a weekend still counts, on those days; otherwise weekends don't
     const weekendOnly = !!span && workingDaysBetween(span.start, span.end) === 0;
     const counts = (day: TDayCount) =>
@@ -230,6 +270,12 @@ export const computeLoad = (
         }
         if (counted) cell.itemIds.push(item.id);
         if (late) cell.lateIds.push(item.id);
+        if (late && finished) cell.doneLateIds.push(item.id);
+        // finished on time: the column holding the day it was done shows it
+        if (early !== null && doneOn && doneOn >= bucket.start && doneOn <= bucket.end) {
+          cell.onTimeIds.push(item.id);
+          cell.earlyBy = Math.max(cell.earlyBy, early);
+        }
       }
     }
   }
@@ -306,14 +352,45 @@ export const LATE_COLORS = {
   dark: ["transparent", "#93271f", "#bb3329", "#df4a3f", "#f07d75", "#f8b4ae"],
 } as const;
 
-/** Whether text on a late level's fill should be light (each pairing clears 4:1). */
+/** Whether text on a red or green level's fill should be light (each pairing clears 4:1). */
 export const lateTextIsLight = (level: number, dark: boolean): boolean => (dark ? level <= 2 : level >= 3);
 
-/** "2 overdue · up to 7 working days late", or "" when nothing in the cell is late. */
+/** How early, 1 (on the due date) to 5, in working days ahead of the due date: 0, 1-2, 3-5, up to 2 weeks,
+ * more. 0 means nothing was finished on time. */
+export const earlyLevel = (workingDaysEarly: number | null): number => {
+  if (workingDaysEarly === null || workingDaysEarly < 0) return 0;
+  if (workingDaysEarly === 0) return 1;
+  if (workingDaysEarly <= 2) return 2;
+  if (workingDaysEarly <= 5) return 3;
+  if (workingDaysEarly <= 10) return 4;
+  return 5;
+};
+
+export const EARLY_LABELS = ["", "on the day", "1–2d", "3–5d", "≤2w", "2w+"];
+
+/** A column where someone finished work on or before its due date turns green, darker the earlier it was
+ * done (red still wins when something in it is late). One green ramp per mode, checked with the palette
+ * validator like the red one. Green cells also carry a check mark, so red and green differ without colour. */
+export const EARLY_COLORS = {
+  light: ["transparent", "#6cc283", "#3fa85c", "#2b8a46", "#1d6c35", "#0f4a22"],
+  dark: ["transparent", "#1d6b36", "#28894a", "#38a95d", "#6cc988", "#a9e3b8"],
+} as const;
+
+const workingDays = (count: number) => (count === 1 ? "1 working day" : `${count} working days`);
+
+/** "1 overdue · 1 done late · up to 7 working days late", or "" when nothing in the cell is late. */
 export const explainLate = (cell: TCell): string => {
   if (!cell.lateIds.length) return "";
-  const days = cell.lateBy === 1 ? "1 working day" : `${cell.lateBy} working days`;
-  return `${cell.lateIds.length} overdue · up to ${days} late`;
+  const open = cell.lateIds.length - cell.doneLateIds.length;
+  const parts = [open ? `${open} overdue` : "", cell.doneLateIds.length ? `${cell.doneLateIds.length} done late` : ""];
+  return `${parts.filter(Boolean).join(" · ")} · up to ${workingDays(cell.lateBy)} late`;
+};
+
+/** "2 done on time · up to 3 working days early", or "" when nothing was finished on time in the cell. */
+export const explainEarly = (cell: TCell): string => {
+  if (!cell.onTimeIds.length) return "";
+  const head = `${cell.onTimeIds.length} done on time`;
+  return cell.earlyBy === 0 ? `${head} · on the due date` : `${head} · up to ${workingDays(cell.earlyBy)} early`;
 };
 
 /** The badge for work items a person leads but isn't doing: one violet, apart from the blue load ramp. */

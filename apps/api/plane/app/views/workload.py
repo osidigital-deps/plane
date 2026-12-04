@@ -4,10 +4,17 @@
 
 """Team workload across the workspace (fork feature): every open work item each member is doing (assigned) or
 leading, in every project the viewer can see, so the web app can draw who is busy or free on each day, week or
-month, tick items off and add new ones for a person."""
+month, tick items off and add new ones for a person. Work finished in the last year comes too, with the day it
+was finished, so the web app can show what was delivered on time (green) or late (red)."""
 
 # Python imports
 from collections import defaultdict
+from datetime import timedelta
+
+# Django imports
+from django.db.models import Q
+from django.utils import timezone
+import pytz
 
 # Third party imports
 from rest_framework import status
@@ -22,6 +29,22 @@ from plane.db.models.state import ON_HOLD_STATE_NAME
 ADMIN_ROLE = 20
 MEMBER_ROLE = 15
 CLOSED_GROUPS = ("completed", "cancelled")
+# how far back finished work is sent: the month view pages back a year at a time
+FINISHED_WINDOW_DAYS = 366
+
+
+def finished_on(issue):
+    """The day a finished work item was done: its actual end date (set when it is completed, and editable), else
+    the completion time in the project's timezone. None when neither is known."""
+    if issue["actual_end_date"]:
+        return issue["actual_end_date"]
+    if not issue["completed_at"]:
+        return None
+    try:
+        zone = pytz.timezone(issue["project__timezone"] or "UTC")
+    except pytz.UnknownTimeZoneError:
+        zone = pytz.UTC
+    return issue["completed_at"].astimezone(zone).date()
 
 
 def visible_projects(user, slug):
@@ -41,8 +64,9 @@ def visible_projects(user, slug):
 
 class WorkloadEndpoint(BaseAPIView):
     """
-    GET ?projects=<id,id>  -> members of the workspace and the open work items they are assigned to or lead.
-    Done, cancelled and on-hold work items are left out: they are not taking anyone's time. Each project comes
+    GET ?projects=<id,id>  -> members of the workspace and the open work items they are assigned to or lead,
+    plus the work items finished in the last year with "completed_on", the day they were done (null for open
+    ones). Cancelled and on-hold work items are left out: they are not taking anyone's time. Each project comes
     with the state that ticks an item off (its first "completed" state) and the people who can be given work.
     """
 
@@ -55,10 +79,14 @@ class WorkloadEndpoint(BaseAPIView):
         project_rows = list(projects.order_by("name").values("id", "identifier", "name"))
         project_ids = [row["id"] for row in project_rows]
 
+        since = timezone.now() - timedelta(days=FINISHED_WINDOW_DAYS)
+        open_items = ~Q(state__group__in=CLOSED_GROUPS) & ~Q(state__name__iexact=ON_HOLD_STATE_NAME)
+        finished_lately = Q(state__group="completed") & (
+            Q(actual_end_date__gte=since.date()) | Q(actual_end_date__isnull=True, completed_at__gte=since)
+        )
         issues = list(
             Issue.issue_objects.filter(project_id__in=project_ids)
-            .exclude(state__group__in=CLOSED_GROUPS)
-            .exclude(state__name__iexact=ON_HOLD_STATE_NAME)
+            .filter(open_items | finished_lately)
             .values(
                 "id",
                 "name",
@@ -72,6 +100,9 @@ class WorkloadEndpoint(BaseAPIView):
                 "state__name",
                 "state__group",
                 "state__color",
+                "actual_end_date",
+                "completed_at",
+                "project__timezone",
             )
         )
         assignees = defaultdict(list)
@@ -84,6 +115,9 @@ class WorkloadEndpoint(BaseAPIView):
         for issue in issues:
             if not assignees.get(issue["id"]) and not issue["lead_id"]:
                 continue
+            completed_on = finished_on(issue) if issue["state__group"] == "completed" else None
+            if issue["state__group"] == "completed" and not completed_on:
+                continue  # finished, but nobody knows when: nothing to place it on
             items.append(
                 {
                     "id": str(issue["id"]),
@@ -100,6 +134,7 @@ class WorkloadEndpoint(BaseAPIView):
                         "color": issue["state__color"],
                     },
                     "assignee_ids": assignees[issue["id"]],
+                    "completed_on": completed_on.isoformat() if completed_on else None,
                 }
             )
 

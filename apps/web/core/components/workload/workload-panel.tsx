@@ -146,8 +146,24 @@ export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
           </span>
         )}
         <span className="w-28 flex-shrink-0 text-right whitespace-nowrap text-tertiary">
-          {shortDate(item.start_date)} →{" "}
-          <span className={overdue ? "text-danger-primary" : ""}>{shortDate(item.target_date)}</span>
+          {item.completed_on ? (
+            // finished: when it was done, green when on or before the due date, red when after
+            <span
+              className={
+                item.target_date && item.completed_on > item.target_date
+                  ? "text-danger-primary"
+                  : "text-success-primary"
+              }
+              title={item.target_date ? `Due ${shortDate(item.target_date)}` : undefined}
+            >
+              done {shortDate(item.completed_on)}
+            </span>
+          ) : (
+            <>
+              {shortDate(item.start_date)} →{" "}
+              <span className={overdue ? "text-danger-primary" : ""}>{shortDate(item.target_date)}</span>
+            </>
+          )}
         </span>
       </li>
     );
@@ -158,7 +174,7 @@ export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
       <div className="flex items-center gap-2 border-b border-subtle bg-layer-1 px-3 py-2">
         <span className="text-body-sm-medium">{memberName}</span>
         <span className="text-caption-md-regular text-tertiary">
-          {title} · doing {doing.length}
+          {title} · doing {doing.filter((item) => !item.completed_on && !ticked[item.id]).length}
           {leading.length ? ` · leading ${leading.length}` : ""}
         </span>
         <button
@@ -177,7 +193,7 @@ export const WorkloadPanel = observer(function WorkloadPanel(props: Props) {
           <p className="px-3 pb-2 text-body-xs-regular text-tertiary">Nothing assigned for this period.</p>
         ) : (
           <ul>
-            {doing.map((item) => row(item, !!ticked[item.id]))}
+            {doing.map((item) => row(item, !!ticked[item.id] || !!item.completed_on))}
             {doneHere.map((item) => row(item, true))}
           </ul>
         )}

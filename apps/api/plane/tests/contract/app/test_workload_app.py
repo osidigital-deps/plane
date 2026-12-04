@@ -4,7 +4,7 @@
 
 """Contract tests for the workspace team workload (fork feature)."""
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 import pytest
 from rest_framework.test import APIClient
@@ -47,15 +47,18 @@ class TestWorkload:
             alpha, alpha_states["unstarted"], [member], start_date=date(2026, 12, 1), target_date=date(2026, 12, 4)
         )
         other = _issue(beta, beta_states["unstarted"], [member, create_user], target_date=date(2026, 12, 10))
-        _issue(alpha, alpha_states["completed"], [member])  # done: not load
+        done = _issue(alpha, alpha_states["completed"], [member], target_date=date(2026, 12, 4))  # finished: sent too
         _issue(alpha, alpha_states["started"], [member])  # "On hold": not load
         _issue(alpha, alpha_states["unstarted"], [])  # nobody assigned
 
         body = session_client.get(f"/api/workspaces/{workspace.slug}/workload/").json()
         assert {row["identifier"] for row in body["projects"]} == {"ALP", "BET"}
         items = {item["id"]: item for item in body["items"]}
-        assert set(items) == {str(busy.id), str(other.id)}
+        assert set(items) == {str(busy.id), str(other.id), str(done.id)}
         assert items[str(busy.id)]["start_date"] == "2026-12-01" and items[str(busy.id)]["identifier"] == "ALP-1"
+        assert items[str(busy.id)]["completed_on"] is None
+        done.refresh_from_db()
+        assert items[str(done.id)]["completed_on"] == done.actual_end_date.isoformat()
         assert set(items[str(other.id)]["assignee_ids"]) == {str(member.id), str(create_user.id)}
         assert {str(member.id), str(create_user.id)} <= set(body["member_ids"])
 
@@ -73,6 +76,35 @@ class TestWorkload:
         body = client.get(f"/api/workspaces/{workspace.slug}/workload/").json()
         assert [row["identifier"] for row in body["projects"]] == ["ALP"]
         assert len(body["items"]) == 1
+
+
+@pytest.mark.contract
+class TestWorkloadFinishedWork:
+    @pytest.mark.django_db
+    def test_finished_items_carry_the_day_they_were_done(self, session_client, workspace, create_user, member):
+        alpha, states = _project(workspace, "ALP", [(create_user, 20), (member, 15)])
+        alpha.timezone = "Asia/Kolkata"
+        alpha.save()
+        early = _issue(alpha, states["completed"], [member], target_date=date(2026, 12, 10))
+        by_clock = _issue(alpha, states["completed"], [member], target_date=date(2026, 12, 10))
+        long_ago = _issue(alpha, states["completed"], [member], target_date=date(2024, 1, 10))
+        today = date.today()
+        Issue.objects.filter(pk=early.pk).update(actual_end_date=today - timedelta(days=3))
+        # no end date: 20:00 UTC is already the next day in India
+        evening = datetime.combine(today - timedelta(days=5), datetime.min.time(), dt_timezone.utc) + timedelta(
+            hours=20
+        )
+        Issue.objects.filter(pk=by_clock.pk).update(actual_end_date=None, completed_at=evening)
+        Issue.objects.filter(pk=long_ago.pk).update(
+            actual_end_date=today - timedelta(days=400), completed_at=evening - timedelta(days=400)
+        )
+
+        body = session_client.get(f"/api/workspaces/{workspace.slug}/workload/").json()
+        items = {item["id"]: item for item in body["items"]}
+        assert str(long_ago.id) not in items  # finished over a year ago
+        assert items[str(early.id)]["completed_on"] == (today - timedelta(days=3)).isoformat()
+        assert items[str(by_clock.id)]["completed_on"] == (today - timedelta(days=4)).isoformat()
+        assert items[str(early.id)]["state"]["group"] == "completed"
 
 
 @pytest.mark.contract
