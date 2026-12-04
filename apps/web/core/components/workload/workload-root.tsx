@@ -21,6 +21,8 @@ import { WorkloadPanel } from "./workload-panel";
 // local
 import type { TBucket, TWorkloadItem, TWorkloadUnit } from "./workload-utils";
 import {
+  LATE_COLORS,
+  LATE_LABELS,
   LEAD_COLORS,
   LEVEL_COLORS,
   LEVEL_LABELS,
@@ -30,10 +32,14 @@ import {
   buildBuckets,
   computeLoad,
   dayStrip,
+  daysLate,
   defaultStartFor,
   explainCell,
+  explainLate,
   groupBuckets,
   isWorkingDay,
+  lateLevel,
+  lateTextIsLight,
   levelTextIsLight,
   loadLevel,
   shiftStart,
@@ -298,6 +304,18 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
             </span>
           ))}
         </span>
+        <span className="text-caption-sm-medium text-secondary">Overdue, working days late</span>
+        <span className="flex items-center gap-1">
+          {LATE_LABELS.slice(1).map((label, index) => (
+            <span key={label} className="flex items-center gap-1 pr-1.5">
+              <span
+                className="inline-block h-3 w-4 rounded-sm border border-subtle"
+                style={{ backgroundColor: LATE_COLORS[dark ? "dark" : "light"][index + 1] }}
+              />
+              {label}
+            </span>
+          ))}
+        </span>
         <span className="flex items-center gap-1">
           <LeadBadge count={1} dark={dark} />
           leading 1, not doing it
@@ -309,8 +327,8 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
               ? "The busiest day of the week; the bars under the number are Mon to Fri."
               : "The busiest day of the month."}{" "}
           Counts open work items a person is assigned to, from start to due date. Done, cancelled and on-hold items
-          don&apos;t count; overdue ones count until today. Work they lead but aren&apos;t doing is counted apart. Click
-          a cell to tick items off or add a task.
+          don&apos;t count; overdue ones count until today and turn the cell red, darker the longer they are missed.
+          Work they lead but aren&apos;t doing is counted apart. Click a cell to tick items off or add a task.
         </span>
       </div>
 
@@ -416,10 +434,20 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                     </th>
                     <td
                       className="border-b border-subtle px-1 text-center text-body-xs-medium text-secondary"
-                      title={`Today: doing ${memberLoad?.today.doing ?? 0}, leading ${memberLoad?.today.leading ?? 0}`}
+                      title={`Today: doing ${memberLoad?.today.doing ?? 0}${
+                        memberLoad?.today.late ? ` (${memberLoad.today.late} overdue)` : ""
+                      }, leading ${memberLoad?.today.leading ?? 0}`}
                     >
                       <span className="inline-flex items-center gap-1">
-                        <span className={memberLoad?.today.doing ? "text-primary" : ""}>
+                        <span
+                          className={
+                            memberLoad?.today.late
+                              ? "text-danger-primary"
+                              : memberLoad?.today.doing
+                                ? "text-primary"
+                                : ""
+                          }
+                        >
                           {memberLoad?.today.doing || (memberLoad?.today.leading ? "" : "–")}
                         </span>
                         {!!memberLoad?.today.leading && <LeadBadge count={memberLoad.today.leading} dark={dark} />}
@@ -430,7 +458,12 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                       const peak = cell?.peak ?? 0;
                       const led = cell?.ledIds.length ?? 0;
                       const level = loadLevel(peak);
-                      const lightText = levelTextIsLight(level, dark);
+                      // overdue work turns the cell red, darker the longer it has been missed
+                      const late = lateLevel(cell?.lateBy ?? 0);
+                      const lateCount = cell?.lateIds.length ?? 0;
+                      const mode = dark ? "dark" : "light";
+                      const fill = late ? LATE_COLORS[mode][late] : level ? LEVEL_COLORS[mode][level] : undefined;
+                      const lightText = late ? lateTextIsLight(late, dark) : levelTextIsLight(level, dark);
                       const weekend = unit === "day" && !isWorkingDay(bucket.start);
                       const isSelected = selected?.memberId === memberId && selected?.bucketKey === bucket.key;
                       // day view: weekends darker, alternate weeks banded, a line at each Monday
@@ -450,7 +483,9 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                             type="button"
                             aria-label={`${name(memberId)}, ${bucketTitle(unit, bucket)}: ${
                               peak ? `up to ${peak} work ${peak === 1 ? "item" : "items"} at once` : "free"
-                            }${led ? `, leading ${led}` : ""}`}
+                            }${lateCount ? `, ${lateCount} overdue, up to ${cell?.lateBy} working days late` : ""}${
+                              led ? `, leading ${led}` : ""
+                            }`}
                             onClick={() => setSelected(isSelected ? null : { memberId, bucketKey: bucket.key })}
                             onMouseEnter={(event) => {
                               const box = event.currentTarget.getBoundingClientRect();
@@ -469,8 +504,8 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
                               isSelected ? "ring-2 ring-accent-strong ring-offset-1" : ""
                             } ${containsToday(bucket) && level === 0 ? "bg-accent-primary/5" : ""}`}
                             style={{
-                              backgroundColor: level ? LEVEL_COLORS[dark ? "dark" : "light"][level] : undefined,
-                              color: level ? (lightText ? "#ffffff" : "#10213a") : undefined,
+                              backgroundColor: fill,
+                              color: fill ? (lightText ? "#ffffff" : late ? "#2b0b08" : "#10213a") : undefined,
                             }}
                           >
                             {/* with a lead badge in the corner, the number moves left so the two don't touch */}
@@ -513,14 +548,24 @@ export const WorkloadRoot = observer(function WorkloadRoot(props: Props) {
             <div className="text-caption-sm-medium text-primary">{name(hover.memberId)}</div>
             <div className="text-tertiary">{bucketTitle(unit, hoverBucket)}</div>
             <div className="mt-1 text-secondary">{explainCell(unit, hoverCell, hoverBucket)}</div>
+            {hoverCell.lateIds.length > 0 && <div className="text-danger-primary">{explainLate(hoverCell)}</div>}
             {hoverCell.ledIds.length > 0 && (
               <div className="text-secondary">Leading {hoverCell.ledIds.length} (overseeing, not counted)</div>
             )}
-            {hoverCell.itemIds.slice(0, 3).map((id) => (
-              <div key={id} className="truncate text-tertiary">
-                {itemsById.get(id)?.identifier} {itemsById.get(id)?.name}
-              </div>
-            ))}
+            {/* overdue items first, each with how late it is by the end of the column (or today) */}
+            {[...hoverCell.lateIds, ...hoverCell.itemIds.filter((id) => !hoverCell.lateIds.includes(id))]
+              .slice(0, 3)
+              .map((id) => {
+                const item = itemsById.get(id);
+                const until = hoverBucket.end < today ? hoverBucket.end : today;
+                const lateBy = item ? daysLate(item.target_date, until) : 0;
+                return (
+                  <div key={id} className="truncate text-tertiary">
+                    {lateBy > 0 && <span className="text-danger-primary">{lateBy}d late · </span>}
+                    {item?.identifier} {item?.name}
+                  </div>
+                );
+              })}
             {hoverCell.itemIds.length > 3 && (
               <div className="text-tertiary">and {hoverCell.itemIds.length - 3} more · click to see all</div>
             )}

@@ -7,14 +7,18 @@
 import { describe, expect, it } from "vitest";
 import type { TWorkloadItem } from "./workload-utils";
 import {
+  addDays,
   addMonths,
   buildBuckets,
   computeLoad,
   dayStrip,
+  daysLate,
   defaultStartFor,
   explainCell,
+  explainLate,
   groupBuckets,
   itemSpan,
+  lateLevel,
   loadLevel,
   mondayOf,
   shiftStart,
@@ -101,8 +105,8 @@ describe("computeLoad", () => {
     expect(load.ann.cells["2026-12-02"].itemIds).toEqual(["a", "b"]);
     expect(load.bob.undatedIds).toEqual(["c"]);
     expect(load.bob.cells["2026-12-03"].peak).toBe(1);
-    expect(load.ann.today).toEqual({ doing: 2, leading: 0 });
-    expect(load.bob.today).toEqual({ doing: 1, leading: 0 });
+    expect(load.ann.today).toEqual({ doing: 2, leading: 0, late: 0 });
+    expect(load.bob.today).toEqual({ doing: 1, leading: 0, late: 0 });
   });
 
   it("shows the most at once in a week, with each day's count", () => {
@@ -136,8 +140,69 @@ describe("computeLoad", () => {
     const [later] = buildBuckets("week", "2027-01-04", 1);
     const led = { ...item("l", "2026-12-01", "2026-12-03", []), lead_id: "ann" };
     const load = computeLoad([item("a", "2026-12-01", "2026-12-03", ["ann"]), led], ["ann"], [later], TODAY);
-    expect(load.ann.today).toEqual({ doing: 1, leading: 1 });
+    expect(load.ann.today).toEqual({ doing: 1, leading: 1, late: 0 });
     expect(load.ann.peak).toBe(0);
+  });
+});
+
+describe("overdue work", () => {
+  it("counts working days without walking day by day", () => {
+    const slow = (start: string, end: string) => {
+      let count = 0;
+      for (let day = start; day <= end; day = addDays(day, 1))
+        if (![0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay())) count += 1;
+      return count;
+    };
+    for (const [start, end] of [
+      ["2026-11-30", "2026-11-30"],
+      ["2026-12-05", "2026-12-06"],
+      ["2026-12-04", "2026-12-07"],
+      ["2026-10-14", "2026-12-02"],
+      ["2025-12-31", "2027-03-01"],
+    ])
+      expect(workingDaysBetween(start, end)).toBe(slow(start, end));
+  });
+
+  it("measures how late an item is in working days", () => {
+    expect(daysLate(null, TODAY)).toBe(0);
+    expect(daysLate("2026-12-02", TODAY)).toBe(0); // due today is not late
+    expect(daysLate("2026-12-01", TODAY)).toBe(1);
+    expect(daysLate("2026-11-27", TODAY)).toBe(3); // due Friday: Mon, Tue, Wed
+    expect(daysLate("2026-12-04", "2026-12-05")).toBe(1); // the Saturday after a Friday is already late
+    expect([0, 1, 2, 3, 5, 6, 10, 11, 20, 21].map(lateLevel)).toEqual([0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
+  });
+
+  it("marks late days and gets darker column by column as the miss goes on", () => {
+    const weeks = buildBuckets("week", "2026-11-09", 4);
+    // due Wed 11 Nov and still open on Wed 2 Dec, next to an item that is on time
+    const load = computeLoad(
+      [item("late", "2026-11-09", "2026-11-11", ["ann"]), item("ok", "2026-11-30", "2026-12-04", ["ann"])],
+      ["ann"],
+      weeks,
+      TODAY
+    );
+    const cells = weeks.map((b) => load.ann.cells[b.key]);
+    expect(cells.map((c) => c.lateBy)).toEqual([2, 7, 12, 15]);
+    expect(cells.map((c) => lateLevel(c.lateBy))).toEqual([1, 3, 4, 4]);
+    expect(cells.map((c) => c.lateIds)).toEqual([["late"], ["late"], ["late"], ["late"]]);
+    // first week: Mon-Wed on time, Thu-Fri late
+    expect(cells[0].days.slice(0, 5).map((d) => d.late)).toEqual([0, 0, 0, 1, 1]);
+    expect(cells[3].itemIds).toEqual(["late", "ok"]);
+    expect(cells[3].days.slice(0, 3).map((d) => d.late)).toEqual([1, 1, 1]);
+    expect(load.ann.today).toEqual({ doing: 2, leading: 0, late: 1 });
+    expect(explainLate(cells[3])).toBe("1 overdue · up to 15 working days late");
+  });
+
+  it("leaves work on time and work without a due date alone", () => {
+    const load = computeLoad(
+      [item("ok", "2026-11-30", "2026-12-04", ["ann"]), item("start-only", "2026-11-23", null, ["ann"])],
+      ["ann"],
+      buildBuckets("week", "2026-11-23", 2),
+      TODAY
+    );
+    expect(load.ann.cells["2026-11-23"].lateIds).toEqual([]);
+    expect(load.ann.cells["2026-11-30"].lateBy).toBe(0);
+    expect(explainLate(load.ann.cells["2026-11-30"])).toBe("");
   });
 });
 
@@ -205,7 +270,7 @@ describe("adding from a column", () => {
     const both = { ...item("b", "2026-11-30", "2026-12-04", ["p"]), lead_id: "p" };
     const load = computeLoad([led, both], ["p"], [week], "2026-12-01").p;
     const cell = load.cells[week.key];
-    expect(load.today).toEqual({ doing: 1, leading: 1 });
+    expect(load.today).toEqual({ doing: 1, leading: 1, late: 0 });
     expect(cell.peak).toBe(1);
     expect(cell.itemIds).toEqual(["b"]);
     expect(cell.ledIds).toEqual(["l"]);

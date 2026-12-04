@@ -34,6 +34,10 @@ export type TDayCount = {
   /** open work items the person is doing that day (weekends only count work planned just for the weekend) */
   count: number;
   working: boolean;
+  /** of those, how many are past their due date on this day */
+  late: number;
+  /** the most working days any of them is past due on this day (0 when none is late) */
+  lateBy: number;
 };
 
 export type TCell = {
@@ -44,6 +48,10 @@ export type TCell = {
   itemIds: string[];
   /** work items the person leads (oversees) without being assigned; not counted in the load */
   ledIds: string[];
+  /** counted work items that are past their due date somewhere in the column */
+  lateIds: string[];
+  /** the most working days a work item is past due in the column (its last late day), 0 when none */
+  lateBy: number;
 };
 
 export type TMemberLoad = {
@@ -51,7 +59,7 @@ export type TMemberLoad = {
   /** open work items with neither a start nor a due date */
   undatedIds: string[];
   /** what runs today, whatever range is shown */
-  today: { doing: number; leading: number };
+  today: { doing: number; leading: number; late: number };
   /** the highest peak over the columns shown */
   peak: number;
 };
@@ -80,12 +88,25 @@ export const isWorkingDay = (iso: string): boolean => {
   return day !== 0 && day !== 6;
 };
 
-/** Working days from start to end, both included (0 when end is before start). */
+/** Working days from start to end, both included (0 when end is before start). Whole weeks are counted
+ * in one step, so long overdue spans stay cheap. */
 export const workingDaysBetween = (start: string, end: string): number => {
   if (end < start) return 0;
-  let count = 0;
-  for (let day = start; day <= end; day = addDays(day, 1)) if (isWorkingDay(day)) count += 1;
+  const days = Math.round((toDate(end).getTime() - toDate(start).getTime()) / 86_400_000) + 1;
+  let count = Math.floor(days / 7) * 5;
+  const firstDay = toDate(start).getUTCDay();
+  for (let offset = 0; offset < days % 7; offset++) {
+    const day = (firstDay + offset) % 7;
+    if (day !== 0 && day !== 6) count += 1;
+  }
   return count;
+};
+
+/** Working days a work item is past its due date on `day`: 0 on or before the due date, and at least 1
+ * after it (a Saturday right after a Friday due date is already late). */
+export const daysLate = (dueDate: string | null, day: string): number => {
+  if (!dueDate || day <= dueDate) return 0;
+  return Math.max(1, workingDaysBetween(addDays(dueDate, 1), day));
 };
 
 /** How many columns each view shows, and where it starts relative to today. */
@@ -151,12 +172,12 @@ export const computeLoad = (
 ): Record<string, TMemberLoad> => {
   const result: Record<string, TMemberLoad> = {};
   for (const memberId of memberIds) {
-    result[memberId] = { cells: {}, undatedIds: [], today: { doing: 0, leading: 0 }, peak: 0 };
+    result[memberId] = { cells: {}, undatedIds: [], today: { doing: 0, leading: 0, late: 0 }, peak: 0 };
     for (const bucket of buckets) {
       const days: TDayCount[] = [];
       for (let day = bucket.start; day <= bucket.end; day = addDays(day, 1))
-        days.push({ date: day, count: 0, working: isWorkingDay(day) });
-      result[memberId].cells[bucket.key] = { peak: 0, days, itemIds: [], ledIds: [] };
+        days.push({ date: day, count: 0, working: isWorkingDay(day), late: 0, lateBy: 0 });
+      result[memberId].cells[bucket.key] = { peak: 0, days, itemIds: [], ledIds: [], lateIds: [], lateBy: 0 };
     }
   }
   for (const item of items) {
@@ -181,18 +202,33 @@ export const computeLoad = (
       for (const id of people) result[id].undatedIds.push(item.id);
       continue;
     }
-    if (runsToday) for (const id of people) result[id].today.doing += 1;
+    const lateToday = runsToday && daysLate(item.target_date, today) > 0;
+    if (runsToday)
+      for (const id of people) {
+        result[id].today.doing += 1;
+        if (lateToday) result[id].today.late += 1;
+      }
     for (const bucket of buckets) {
       if (span.start > bucket.end || span.end < bucket.start) continue;
       for (const id of people) {
         const cell = result[id].cells[bucket.key];
         let counted = false;
+        let late = false;
         for (const day of cell.days) {
           if (!counts(day)) continue;
           day.count += 1;
           counted = true;
+          // an open item past its due date runs on to today (see itemSpan); those days count as late
+          const lateBy = daysLate(item.target_date, day.date);
+          if (lateBy) {
+            day.late += 1;
+            day.lateBy = Math.max(day.lateBy, lateBy);
+            cell.lateBy = Math.max(cell.lateBy, lateBy);
+            late = true;
+          }
         }
         if (counted) cell.itemIds.push(item.id);
+        if (late) cell.lateIds.push(item.id);
       }
     }
   }
@@ -248,6 +284,36 @@ export const LEVEL_COLORS = {
 
 /** Whether text on a level's fill should be light. */
 export const levelTextIsLight = (level: number, dark: boolean): boolean => (dark ? level <= 3 : level >= 3);
+
+/** How late, 0 (on time) to 5, in working days past due: 1-2, 3-5, up to 2 weeks, up to 4 weeks, more. */
+export const lateLevel = (workingDaysLate: number): number => {
+  if (workingDaysLate <= 0) return 0;
+  if (workingDaysLate <= 2) return 1;
+  if (workingDaysLate <= 5) return 2;
+  if (workingDaysLate <= 10) return 3;
+  if (workingDaysLate <= 20) return 4;
+  return 5;
+};
+
+export const LATE_LABELS = ["", "1–2d", "3–5d", "≤2w", "≤4w", "4w+"];
+
+/** A cell holding overdue work turns red instead of blue, darker the longer it has been missed. One red
+ * ramp per mode, checked with the palette validator (ordinal: one hue, monotone, every step clears the
+ * surface); on a dark surface it runs the other way, like the blue one. */
+export const LATE_COLORS = {
+  light: ["transparent", "#f0958e", "#e86a61", "#d8443a", "#b52c23", "#821a14"],
+  dark: ["transparent", "#93271f", "#bb3329", "#df4a3f", "#f07d75", "#f8b4ae"],
+} as const;
+
+/** Whether text on a late level's fill should be light (each pairing clears 4:1). */
+export const lateTextIsLight = (level: number, dark: boolean): boolean => (dark ? level <= 2 : level >= 3);
+
+/** "2 overdue · up to 7 working days late", or "" when nothing in the cell is late. */
+export const explainLate = (cell: TCell): string => {
+  if (!cell.lateIds.length) return "";
+  const days = cell.lateBy === 1 ? "1 working day" : `${cell.lateBy} working days`;
+  return `${cell.lateIds.length} overdue · up to ${days} late`;
+};
 
 /** The badge for work items a person leads but isn't doing: one violet, apart from the blue load ramp. */
 export const LEAD_COLORS = {
