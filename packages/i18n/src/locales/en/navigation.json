@@ -22,6 +22,8 @@
     "modules": "Modules",
     "intake": "Intake",
     "dora": "DORA metrics",
+    "planner": "Planner",
+    "team_pulse": "Team pulse",
     "drafts": "Drafts",
     "favorites": "Favorites",
     "pro": "Pro",

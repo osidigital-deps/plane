@@ -60,6 +60,7 @@ import { ISSUE_GROUP_BY_OPTIONS } from "@plane/constants";
 // components
 import {
   SpreadsheetAssigneeColumn,
+  SpreadsheetLeadColumn,
   SpreadsheetAttachmentColumn,
   SpreadsheetCreatedOnColumn,
   SpreadsheetDueDateColumn,
@@ -154,6 +155,7 @@ export const getGroupByColumns = ({
     assignees: getAssigneeColumns,
     created_by: getCreatedByColumns,
     issue_type: getIssueTypeColumns,
+    lead: getLeadColumns,
     team_project: getTeamProjectColumns,
   };
 
@@ -326,6 +328,25 @@ const getAssigneeColumns = ({ isWorkspaceLevel, projectId }: TGetColumns): IGrou
   }
 
   return assigneeColumns;
+};
+
+const getLeadColumns = ({ isWorkspaceLevel, projectId }: TGetColumns): IGroupByColumn[] | undefined => {
+  const { getUserDetails } = store.memberRoot;
+  const { memberIds } = getScopeMemberIds({ isWorkspaceLevel, projectId });
+  if (!memberIds) return [];
+  const columns: IGroupByColumn[] = [];
+  memberIds.forEach((memberId) => {
+    const member = getUserDetails(memberId);
+    if (!member) return;
+    columns.push({
+      id: memberId,
+      name: member?.display_name || "",
+      icon: <Avatar name={member?.display_name} src={getFileURL(member?.avatar_url ?? "")} size="md" />,
+      payload: { lead_id: memberId },
+    });
+  });
+  columns.push({ id: "None", name: "No lead", icon: <Avatar size="md" />, payload: { lead_id: null } });
+  return columns;
 };
 
 const getIssueTypeColumns = ({ projectId }: TGetColumns): IGroupByColumn[] | undefined => {
@@ -868,6 +889,7 @@ export const SpreadSheetPropertyIconMap: Record<string, FC<ISvgIcons>> = {
 
 export const SPREADSHEET_COLUMNS: { [key in keyof IIssueDisplayProperties]: TSpreadsheetColumn } = {
   assignee: SpreadsheetAssigneeColumn,
+  lead: SpreadsheetLeadColumn,
   created_on: SpreadsheetCreatedOnColumn,
   due_date: SpreadsheetDueDateColumn,
   estimate: SpreadsheetEstimateColumn,

@@ -39,6 +39,26 @@ export const getAssigneeFilterConfig =
       ]),
     });
 
+// ------------ Lead filter ------------
+
+/**
+ * Get the lead filter config (the lead who owns a work item and hands it to their team)
+ */
+export const getLeadFilterConfig =
+  <P extends TFilterProperty>(key: P): TCreateFilterConfig<P, TCreateAssigneeFilterParams> =>
+  (params: TCreateAssigneeFilterParams) =>
+    createFilterConfig<P>({
+      id: key,
+      label: "Lead",
+      ...params,
+      icon: params.filterIcon,
+      supportedOperatorConfigsMap: new Map([
+        createOperatorConfigEntry(COLLECTION_OPERATOR.IN, params, (updatedParams) =>
+          getMemberMultiSelectConfig(updatedParams, EQUALITY_OPERATOR.EXACT)
+        ),
+      ]),
+    });
+
 // ------------ Mention filter ------------
 
 /**

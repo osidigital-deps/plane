@@ -5,7 +5,7 @@
  */
 
 import { useMemo, useCallback } from "react";
-import { Activity } from "lucide-react";
+import { Activity, ChartGantt, UsersRound } from "lucide-react";
 // plane imports
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { CycleIcon, IntakeIcon, ModuleIcon, PageIcon, ViewsIcon, WorkItemsIcon } from "@plane/propel/icons";
@@ -93,6 +93,26 @@ export const useNavigationItems = ({
         access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST],
         shouldRender: !!project?.inbox_view,
         sortOrder: 6,
+      },
+      {
+        i18n_key: "sidebar.planner",
+        key: "planner",
+        name: "Planner",
+        href: `/${workspaceSlug}/projects/${projectId}/planner`,
+        icon: ChartGantt,
+        access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST],
+        shouldRender: true,
+        sortOrder: 1.5,
+      },
+      {
+        i18n_key: "sidebar.team_pulse",
+        key: "team",
+        name: "Team pulse",
+        href: `/${workspaceSlug}/projects/${projectId}/team`,
+        icon: UsersRound,
+        access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST],
+        shouldRender: true,
+        sortOrder: 6.5,
       },
       {
         i18n_key: "sidebar.dora",

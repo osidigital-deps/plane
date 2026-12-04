@@ -127,6 +127,7 @@ export type GroupByColumnTypes =
   | "assignees"
   | "created_by"
   | "issue_type"
+  | "lead"
   | "team_project";
 
 export type TGetColumns = {

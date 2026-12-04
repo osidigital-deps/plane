@@ -120,6 +120,7 @@ export const ISSUE_GROUP_BY_KEY: Record<TIssueDisplayFilterOptions, keyof TIssue
   labels: "label_ids",
   created_by: "created_by",
   issue_type: "type_id",
+  lead: "lead_id",
   assignees: "assignee_ids",
   target_date: "target_date",
   cycle: "cycle_id",
@@ -137,6 +138,7 @@ export const ISSUE_FILTER_DEFAULT_DATA: Record<TIssueDisplayFilterOptions, keyof
   labels: "label_ids",
   created_by: "created_by",
   issue_type: "type_id",
+  lead: "lead_id",
   assignees: "assignee_ids",
   target_date: "target_date",
   team_project: "project_id",
@@ -155,6 +157,8 @@ const ISSUE_ORDERBY_KEY: Record<TIssueOrderByOptions, keyof TIssue> = {
   "-state__name": "state_id",
   assignees__first_name: "assignee_ids",
   "-assignees__first_name": "assignee_ids",
+  lead__first_name: "lead_id",
+  "-lead__first_name": "lead_id",
   labels__name: "label_ids",
   "-labels__name": "label_ids",
   issue_module__module__name: "module_ids",
@@ -1949,6 +1953,21 @@ export abstract class BaseIssuesStore implements IBaseIssuesStore {
             ["asc", "desc"]
           )
         );
+
+      case "lead__first_name":
+      case "-lead__first_name": {
+        const leadName = (issue: TIssue) =>
+          issue?.lead_id
+            ? (this.rootIssueStore.rootStore.memberRoot.getUserDetails(issue.lead_id)?.first_name ?? "")
+            : "";
+        return getIssueIds(
+          orderBy(
+            array,
+            [(issue) => (issue?.lead_id ? 0 : 1), leadName],
+            ["asc", key === "lead__first_name" ? "asc" : "desc"]
+          )
+        );
+      }
 
       default:
         return getIssueIds(array);

@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { observer } from "mobx-react";
+import { Crown } from "lucide-react";
 import type { Control } from "react-hook-form";
 import { Controller } from "react-hook-form";
 import { ETabIndices, EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
@@ -137,6 +138,29 @@ export const IssueDefaultProperties = observer(function IssueDefaultProperties(p
               buttonClassName={value?.length > 0 ? "hover:bg-transparent" : ""}
               placeholder={t("assignees")}
               multiple
+              tabIndex={getIndex("assignee_ids")}
+            />
+          </div>
+        )}
+      />
+      <Controller
+        control={control}
+        name="lead_id"
+        render={({ field: { value, onChange } }) => (
+          <div className="h-7">
+            <MemberDropdown
+              projectId={projectId ?? undefined}
+              value={value ?? null}
+              onChange={(leadId) => {
+                onChange(leadId);
+                handleFormChange();
+              }}
+              buttonVariant={value ? "transparent-with-text" : "border-with-text"}
+              placeholder="Lead"
+              multiple={false}
+              icon={Crown}
+              tooltipContent="Lead"
+              showTooltip
               tabIndex={getIndex("assignee_ids")}
             />
           </div>

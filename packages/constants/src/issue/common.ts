@@ -36,6 +36,7 @@ export enum EIssueGroupByToServerOptions {
   "project" = "project_id",
   "created_by" = "created_by",
   "issue_type" = "type_id",
+  "lead" = "lead_id",
   // eslint-disable-next-line @typescript-eslint/no-duplicate-enum-values
   "team_project" = "project_id",
 }
@@ -52,6 +53,7 @@ export enum EIssueGroupBYServerToProperty {
   "project_id" = "project_id",
   "created_by" = "created_by",
   "type_id" = "type_id",
+  "lead_id" = "lead_id",
 }
 
 export enum EIssueCommentAccessSpecifier {
@@ -124,6 +126,7 @@ export const ISSUE_GROUP_BY_OPTIONS: {
   { key: "cycle", titleTranslationKey: "common.cycle" }, // required this on my issues
   { key: "module", titleTranslationKey: "common.module" }, // required this on my issues
   { key: "labels", titleTranslationKey: "common.labels" },
+  { key: "lead", titleTranslationKey: "common.lead" },
   { key: "assignees", titleTranslationKey: "common.assignees" },
   { key: "created_by", titleTranslationKey: "common.created_by" },
   { key: "issue_type", titleTranslationKey: "common.work_item_type" },
@@ -159,6 +162,7 @@ export const ISSUE_DISPLAY_PROPERTIES_KEYS: (keyof IIssueDisplayProperties)[] = 
   "modules",
   "cycle",
   "issue_type",
+  "lead",
 ];
 
 export const SUB_ISSUES_DISPLAY_PROPERTIES_KEYS: (keyof IIssueDisplayProperties)[] = [
@@ -182,6 +186,7 @@ export const ISSUE_DISPLAY_PROPERTIES: {
     key: "assignee",
     titleTranslationKey: "common.assignee",
   },
+  { key: "lead", titleTranslationKey: "common.lead" },
   {
     key: "start_date",
     titleTranslationKey: "common.order_by.start_date",
@@ -216,6 +221,7 @@ export const ISSUE_DISPLAY_PROPERTIES: {
 export const SPREADSHEET_PROPERTY_LIST: (keyof IIssueDisplayProperties)[] = [
   "state",
   "priority",
+  "lead",
   "assignee",
   "labels",
   "modules",
@@ -240,6 +246,14 @@ export const SPREADSHEET_PROPERTY_DETAILS: {
     icon: string;
   };
 } = {
+  lead: {
+    i18n_title: "common.lead",
+    ascendingOrderKey: "lead__first_name",
+    ascendingOrderTitle: "A",
+    descendingOrderKey: "-lead__first_name",
+    descendingOrderTitle: "Z",
+    icon: "MembersPropertyIcon",
+  },
   assignee: {
     i18n_title: "common.assignees",
     ascendingOrderKey: "assignees__first_name",
@@ -365,5 +379,6 @@ export const FILTER_TO_ISSUE_MAP: Partial<Record<keyof IIssueFilterOptions, keyo
   project: "project_id",
   state: "state_id",
   issue_type: "type_id",
+  lead: "lead_id",
   state_group: "state__group",
 } as const;

@@ -140,6 +140,20 @@ export const coreRoutes: RouteConfigEntry[] = [
               "./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/issues/(list)/page.tsx"
             ),
           ]),
+          // Planner (sheet + timeline)
+          layout("./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/planner/layout.tsx", [
+            route(
+              ":workspaceSlug/projects/:projectId/planner",
+              "./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/planner/page.tsx"
+            ),
+          ]),
+          // Team pulse (leads, delays, holds, parallel work)
+          layout("./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/team/layout.tsx", [
+            route(
+              ":workspaceSlug/projects/:projectId/team",
+              "./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/team/page.tsx"
+            ),
+          ]),
           // DORA metrics
           layout("./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/dora/layout.tsx", [
             route(

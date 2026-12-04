@@ -5,6 +5,7 @@
  */
 
 import { observer } from "mobx-react";
+import { CirclePause, Crown } from "lucide-react";
 // i18n
 import { useTranslation } from "@plane/i18n";
 // ui
@@ -36,6 +37,7 @@ import { useMember } from "@/hooks/store/use-member";
 import { useProject } from "@/hooks/store/use-project";
 import { useProjectState } from "@/hooks/store/use-project-state";
 // components
+import { HoldControl } from "@/components/team-metrics/hold-control";
 import { IssueParentSelectRoot } from "@/components/issues/parent-select-root";
 import { SidebarPropertyListItem } from "@/components/common/layout/sidebar/property-list-item";
 import { IssueCycleSelect } from "./cycle-select";
@@ -43,6 +45,14 @@ import { IssueCustomProperties } from "./custom-properties";
 import { IssueLabel } from "./label";
 import { IssueModuleSelect } from "./module-select";
 import type { TIssueOperations } from "./root";
+
+function LeadIcon({ className }: { className?: string }) {
+  return <Crown className={className} />;
+}
+
+function HoldIcon({ className }: { className?: string }) {
+  return <CirclePause className={className} />;
+}
 
 type Props = {
   workspaceSlug: string;
@@ -96,6 +106,34 @@ export const IssueDetailsSidebar = observer(function IssueDetailsSidebar(props: 
                 buttonClassName="text-body-xs-regular"
                 dropdownArrow
                 dropdownArrowClassName="h-3.5 w-3.5 hidden group-hover:inline"
+              />
+            </SidebarPropertyListItem>
+
+            <SidebarPropertyListItem icon={LeadIcon} label={t("common.lead")}>
+              <MemberDropdown
+                value={issue?.lead_id ?? null}
+                onChange={(val) => issueOperations.update(workspaceSlug, projectId, issueId, { lead_id: val })}
+                disabled={!isEditable}
+                projectId={projectId?.toString() ?? ""}
+                placeholder="Add lead"
+                multiple={false}
+                buttonVariant="transparent-with-text"
+                className="group w-full grow"
+                buttonContainerClassName="w-full text-left h-7.5"
+                buttonClassName={`text-body-xs-regular justify-between ${issue?.lead_id ? "" : "text-placeholder"}`}
+                hideIcon={!issue.lead_id}
+                dropdownArrow
+                dropdownArrowClassName="h-3.5 w-3.5 hidden group-hover:inline"
+              />
+            </SidebarPropertyListItem>
+
+            <SidebarPropertyListItem icon={HoldIcon} label="Hold">
+              <HoldControl
+                workspaceSlug={workspaceSlug}
+                projectId={projectId}
+                issue={issue}
+                disabled={!isEditable}
+                onChange={() => issueOperations.fetch(workspaceSlug, projectId, issueId, false)}
               />
             </SidebarPropertyListItem>
 

@@ -17,6 +17,7 @@ export type TIssueGroupByOptions =
   | "labels"
   | "created_by"
   | "issue_type"
+  | "lead"
   | "state_detail.group"
   | "project"
   | "assignees"
@@ -38,6 +39,8 @@ export type TIssueOrderByOptions =
   | "-state__name"
   | "assignees__first_name"
   | "-assignees__first_name"
+  | "lead__first_name"
+  | "-lead__first_name"
   | "labels__name"
   | "-labels__name"
   | "issue_module__module__name"
@@ -63,6 +66,7 @@ export type TIssueExtraOptions = "show_empty_groups" | "sub_issue";
 
 export type TIssueParams =
   | "priority"
+  | "lead"
   | "state_group"
   | "state"
   | "assignees"
@@ -105,6 +109,7 @@ export const WORK_ITEM_FILTER_PROPERTY_KEYS = [
   "subscriber_id",
   "label_id",
   "type_id",
+  "lead_id",
   "state_id",
   "cycle_id",
   "module_id",
@@ -146,6 +151,7 @@ export interface IIssueFilterOptions {
   subscriber?: string[] | null;
   target_date?: string[] | null;
   issue_type?: string[] | null;
+  lead?: string[] | null;
 }
 
 export interface IIssueDisplayFilterOptions {
@@ -177,6 +183,7 @@ export interface IIssueDisplayProperties {
   modules?: boolean;
   cycle?: boolean;
   issue_type?: boolean;
+  lead?: boolean;
 }
 
 export type TIssueKanbanFilters = {

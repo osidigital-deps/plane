@@ -1,0 +1,851 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import type { PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { observer } from "mobx-react";
+import useSWR from "swr";
+import { ChevronDown, ChevronRight, Crown, Search } from "lucide-react";
+import { TOAST_TYPE, setToast } from "@plane/propel/toast";
+import type { TIssue } from "@plane/types";
+import { Avatar } from "@plane/ui";
+import { getFileURL } from "@plane/utils";
+// components
+import { DateDropdown } from "@/components/dropdowns/date";
+import { MemberDropdown } from "@/components/dropdowns/member/dropdown";
+import { StateDropdown } from "@/components/dropdowns/state/dropdown";
+import { IssueTypeIcon } from "@/components/issues/issue-type-icon";
+// hooks
+import { useIssueDetail } from "@/hooks/store/use-issue-detail";
+import { useMember } from "@/hooks/store/use-member";
+import { useProject } from "@/hooks/store/use-project";
+import { useProjectState } from "@/hooks/store/use-project-state";
+import { useProjectIssueTypes } from "@/hooks/use-project-issue-types";
+// services
+import { IssueService } from "@/services/issue/issue.service";
+// local
+import type { TDragMode, TPlannerGroupKey, TPlannerGroupRow, TPlannerIssue, TPlannerStateInfo } from "./planner-utils";
+import {
+  NONE_VALUE,
+  barStatus,
+  buildRows,
+  fromDay,
+  isWeekend,
+  shiftDates,
+  timelineRange,
+  toDay,
+  todayDay,
+  workingDays,
+} from "./planner-utils";
+
+const issueService = new IssueService();
+
+const ROW_HEIGHT = 36;
+const HEADER_HEIGHT = 52;
+const ZOOMS = { day: 36, week: 16, month: 5 } as const;
+type TZoom = keyof typeof ZOOMS;
+
+const GROUP_OPTIONS: { key: TPlannerGroupKey; label: string }[] = [
+  { key: "lead", label: "Lead" },
+  { key: "assignee", label: "Assignee" },
+  { key: "state", label: "State" },
+  { key: "state_group", label: "State group" },
+  { key: "priority", label: "Priority" },
+  { key: "type", label: "Type" },
+];
+
+const PRESETS: { label: string; levels: TPlannerGroupKey[] }[] = [
+  { label: "Lead → Assignee", levels: ["lead", "assignee"] },
+  { label: "Lead → State", levels: ["lead", "state"] },
+  { label: "Assignee", levels: ["assignee"] },
+  { label: "State", levels: ["state"] },
+  { label: "Flat", levels: [] },
+];
+
+const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
+const STATE_GROUP_ORDER = ["backlog", "unstarted", "started", "completed", "cancelled"];
+
+const BAR_STYLE: Record<string, { fill: string; label: string }> = {
+  done: { fill: "#46A758", label: "Done" },
+  cancelled: { fill: "#9AA4BC", label: "Cancelled" },
+  on_hold: { fill: "#8B5CF6", label: "On hold" },
+  late: { fill: "#E5484D", label: "Late" },
+  due_soon: { fill: "#F76B15", label: "Due in 2 days, not started" },
+  in_progress: { fill: "#3E63DD", label: "In progress" },
+  planned: { fill: "#8D95A5", label: "Planned" },
+};
+
+const COLUMNS = [
+  { key: "name", label: "Work item", width: 280 },
+  { key: "lead", label: "Lead", width: 120 },
+  { key: "assignees", label: "Assignees", width: 104 },
+  { key: "state", label: "State", width: 128 },
+  { key: "start", label: "Start", width: 104 },
+  { key: "due", label: "Due", width: 104 },
+  { key: "days", label: "Days", width: 52 },
+] as const;
+const GRID_WIDTH = COLUMNS.reduce((sum, column) => sum + column.width, 0);
+
+type TPrefs = { levels: TPlannerGroupKey[]; zoom: TZoom; hideDone: boolean };
+const DEFAULT_PREFS: TPrefs = { levels: ["lead", "assignee"], zoom: "week", hideDone: false };
+
+const prefsKey = (projectId: string) => `plane-planner-prefs-${projectId}`;
+const loadPrefs = (projectId: string): TPrefs => {
+  try {
+    const raw = window.localStorage.getItem(prefsKey(projectId));
+    return raw ? { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<TPrefs>) } : DEFAULT_PREFS;
+  } catch {
+    return DEFAULT_PREFS;
+  }
+};
+const savePrefs = (projectId: string, prefs: TPrefs) => {
+  try {
+    window.localStorage.setItem(prefsKey(projectId), JSON.stringify(prefs));
+  } catch {
+    // storage may be unavailable (private window); the defaults still work
+  }
+};
+
+/** All work items of the project, page by page. */
+const fetchAllIssues = async (workspaceSlug: string, projectId: string): Promise<TPlannerIssue[]> => {
+  const all: TPlannerIssue[] = [];
+  let cursor = "1000:0:0";
+  for (let page = 0; page < 20; page++) {
+    // pages follow a cursor, so they have to be fetched one after another
+    // oxlint-disable-next-line no-await-in-loop
+    const response = await issueService.getIssuesFromServer(workspaceSlug, projectId, {
+      per_page: 1000,
+      cursor,
+      order_by: "sort_order",
+    });
+    const results = response?.results;
+    if (Array.isArray(results)) all.push(...(results as unknown as TPlannerIssue[]));
+    if (!response?.next_page_results) break;
+    cursor = response.next_cursor;
+  }
+  return all;
+};
+
+type TDrag = { issueId: string; mode: TDragMode; originX: number; delta: number };
+
+type Props = { workspaceSlug: string; projectId: string };
+
+export const PlannerRoot = observer(function PlannerRoot(props: Props) {
+  const { workspaceSlug, projectId } = props;
+  // store hooks
+  const { getProjectById } = useProject();
+  const { getProjectStates, fetchProjectStates } = useProjectState();
+  const {
+    getUserDetails,
+    project: { fetchProjectMembers, getProjectMemberIds },
+  } = useMember();
+  const { peekIssue, setPeekIssue } = useIssueDetail();
+  const project = getProjectById(projectId);
+  const { issueTypes } = useProjectIssueTypes(workspaceSlug, projectId, !!project?.is_issue_type_enabled);
+  // state
+  const [prefs, setPrefs] = useState<TPrefs>(() => loadPrefs(projectId));
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [search, setSearch] = useState("");
+  const [leadFilter, setLeadFilter] = useState<string | null>(null);
+  const [drag, setDrag] = useState<TDrag | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const {
+    data: issues,
+    mutate,
+    isLoading,
+  } = useSWR(`PLANNER_ISSUES_${workspaceSlug}_${projectId}`, () => fetchAllIssues(workspaceSlug, projectId), {
+    revalidateOnFocus: false,
+  });
+
+  useEffect(() => {
+    if (!getProjectStates(projectId)) void fetchProjectStates(workspaceSlug, projectId);
+    if (!getProjectMemberIds(projectId, false)) void fetchProjectMembers(workspaceSlug, projectId);
+  }, [workspaceSlug, projectId, getProjectStates, fetchProjectStates, getProjectMemberIds, fetchProjectMembers]);
+
+  // refetch after the peek overview closes, since edits there go through the board's store
+  const wasPeeking = useRef(false);
+  useEffect(() => {
+    if (peekIssue) wasPeeking.current = true;
+    else if (wasPeeking.current) {
+      wasPeeking.current = false;
+      void mutate();
+    }
+  }, [peekIssue, mutate]);
+
+  const updatePrefs = (next: Partial<TPrefs>) => {
+    setPrefs((current) => {
+      const merged = { ...current, ...next };
+      savePrefs(projectId, merged);
+      return merged;
+    });
+  };
+
+  const projectStates = getProjectStates(projectId);
+  const states = useMemo(() => {
+    const map: Record<string, TPlannerStateInfo & { sequence: number }> = {};
+    for (const state of projectStates ?? []) {
+      map[state.id] = { name: state.name, group: state.group, color: state.color, sequence: state.sequence };
+    }
+    return map;
+  }, [projectStates]);
+
+  const today = todayDay();
+  const pxPerDay = ZOOMS[prefs.zoom];
+
+  const visibleIssues = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return (issues ?? []).filter((issue) => {
+      if (leadFilter && issue.lead_id !== leadFilter) return false;
+      if (prefs.hideDone) {
+        const group = issue.state_id ? states[issue.state_id]?.group : undefined;
+        if (group === "completed" || group === "cancelled") return false;
+      }
+      if (needle && !`${project?.identifier}-${issue.sequence_id} ${issue.name}`.toLowerCase().includes(needle))
+        return false;
+      return true;
+    });
+  }, [issues, leadFilter, prefs.hideDone, search, states, project?.identifier]);
+
+  const memberName = useCallback(
+    (id: string) => (id === NONE_VALUE ? "" : (getUserDetails(id)?.display_name ?? "")),
+    [getUserDetails]
+  );
+
+  // people sort alphabetically by display name
+  const peopleRank = useMemo(() => {
+    const ids = new Set<string>();
+    for (const issue of issues ?? []) {
+      if (issue.lead_id) ids.add(issue.lead_id);
+      for (const id of issue.assignee_ids ?? []) ids.add(id);
+    }
+    // oxlint-disable-next-line unicorn/no-array-sort -- sorting a fresh copy
+    const sorted = [...ids].sort((a, b) => memberName(a).localeCompare(memberName(b)));
+    return new Map(sorted.map((id, index) => [id, index]));
+  }, [issues, memberName]);
+
+  const orderOf = useCallback(
+    (groupBy: TPlannerGroupKey, value: string): number => {
+      if (groupBy === "state") return states[value]?.sequence ?? 1e9;
+      if (groupBy === "state_group") return STATE_GROUP_ORDER.indexOf(value);
+      if (groupBy === "priority") return PRIORITY_ORDER.indexOf(value);
+      if (groupBy === "type") return issueTypes.findIndex((type) => type.id === value);
+      return peopleRank.get(value) ?? 1e9;
+    },
+    [states, issueTypes, peopleRank]
+  );
+
+  const rows = useMemo(
+    () => buildRows(visibleIssues, { levels: prefs.levels, states, collapsed, today, orderOf }),
+    [visibleIssues, prefs.levels, states, collapsed, today, orderOf]
+  );
+
+  const [rangeStart, rangeEnd] = useMemo(() => timelineRange(issues ?? [], today), [issues, today]);
+  const totalDays = rangeEnd - rangeStart + 1;
+  const timelineWidth = totalDays * pxPerDay;
+  const xOf = (day: number) => (day - rangeStart) * pxPerDay;
+
+  // start scrolled so that today sits near the left of the timeline
+  const hasScrolled = useRef(false);
+  useEffect(() => {
+    if (hasScrolled.current || !issues || !scrollRef.current) return;
+    hasScrolled.current = true;
+    scrollRef.current.scrollLeft = Math.max(0, xOf(today) - 7 * pxPerDay);
+  });
+
+  const scrollToToday = () => {
+    if (scrollRef.current) scrollRef.current.scrollLeft = Math.max(0, xOf(today) - 7 * pxPerDay);
+  };
+
+  const patchIssue = async (issueId: string, data: Partial<TIssue>) => {
+    const previous = issues;
+    await mutate(
+      (current) => current?.map((issue) => (issue.id === issueId ? ({ ...issue, ...data } as TPlannerIssue) : issue)),
+      { revalidate: false }
+    );
+    try {
+      await issueService.patchIssue(workspaceSlug, projectId, issueId, data);
+    } catch (error) {
+      await mutate(previous, { revalidate: false });
+      const message = (error as { error?: string } | undefined)?.error;
+      setToast({ type: TOAST_TYPE.ERROR, title: "Could not update the work item", message: message ?? undefined });
+    }
+  };
+
+  // ---- dragging bars ----
+  const onBarPointerDown = (event: ReactPointerEvent, issueId: string, mode: TDragMode) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
+    setDrag({ issueId, mode, originX: event.clientX, delta: 0 });
+  };
+  const onPointerMove = (event: ReactPointerEvent) => {
+    if (!drag) return;
+    const delta = Math.round((event.clientX - drag.originX) / pxPerDay);
+    if (delta !== drag.delta) setDrag({ ...drag, delta });
+  };
+  const onPointerUp = () => {
+    if (!drag) return;
+    const issue = issues?.find((item) => item.id === drag.issueId);
+    setDrag(null);
+    if (!issue || drag.delta === 0) return;
+    const [start, end] = shiftDates(toDay(issue.start_date), toDay(issue.target_date), drag.delta, drag.mode);
+    void patchIssue(issue.id, {
+      start_date: start === null ? null : fromDay(start),
+      target_date: end === null ? null : fromDay(end),
+    });
+  };
+
+  const datesFor = (issue: TPlannerIssue): [number | null, number | null] => {
+    const start = toDay(issue.start_date);
+    const end = toDay(issue.target_date);
+    if (drag && drag.issueId === issue.id) return shiftDates(start, end, drag.delta, drag.mode);
+    return [start, end];
+  };
+
+  const toggleGroup = (key: string) =>
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  const setLevel = (index: number, value: TPlannerGroupKey | "") => {
+    const levels = prefs.levels.slice(0, index);
+    if (value) levels.push(value);
+    updatePrefs({ levels });
+    setCollapsed(new Set());
+  };
+
+  const openIssue = (issue: TPlannerIssue) =>
+    setPeekIssue({ workspaceSlug, projectId, issueId: issue.id, isArchived: false });
+
+  // ---- rendering helpers ----
+  const renderGroupLabel = (row: TPlannerGroupRow) => {
+    const { groupBy, value } = row;
+    if (groupBy === "lead" || groupBy === "assignee") {
+      if (value === NONE_VALUE)
+        return <span className="text-tertiary">{groupBy === "lead" ? "No lead" : "Unassigned"}</span>;
+      const member = getUserDetails(value);
+      return (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Avatar name={member?.display_name} src={getFileURL(member?.avatar_url ?? "")} size="sm" />
+          <span className="truncate">{member?.display_name ?? "Former member"}</span>
+          {groupBy === "lead" && <Crown className="text-amber-500 size-3 flex-shrink-0" />}
+        </span>
+      );
+    }
+    if (groupBy === "state") {
+      const state = states[value];
+      return (
+        <span className="flex items-center gap-1.5">
+          <span className="size-2.5 rounded-full" style={{ backgroundColor: state?.color ?? "#999" }} />
+          {state?.name ?? "No state"}
+        </span>
+      );
+    }
+    if (groupBy === "type") {
+      const issueType = issueTypes.find((type) => type.id === value);
+      return (
+        <span className="flex items-center gap-1.5">
+          {issueType && <IssueTypeIcon issueType={issueType} size={14} />}
+          {issueType?.name ?? "No type"}
+        </span>
+      );
+    }
+    return <span className="capitalize">{value === NONE_VALUE ? "None" : value}</span>;
+  };
+
+  const monthMarks = useMemo(() => {
+    const marks: { day: number; label: string }[] = [];
+    for (let day = rangeStart; day <= rangeEnd; day++) {
+      const iso = fromDay(day);
+      if (day === rangeStart || iso.endsWith("-01")) {
+        const date = new Date(`${iso}T00:00:00Z`);
+        marks.push({
+          day,
+          label: date.toLocaleString(undefined, { month: "short", year: "numeric", timeZone: "UTC" }),
+        });
+      }
+    }
+    return marks;
+  }, [rangeStart, rangeEnd]);
+
+  const tickDays = useMemo(() => {
+    const ticks: number[] = [];
+    for (let day = rangeStart; day <= rangeEnd; day++) {
+      const weekday = new Date(day * 86_400_000).getUTCDay();
+      if (prefs.zoom === "day" || (prefs.zoom === "week" && weekday === 1)) ticks.push(day);
+    }
+    return ticks;
+  }, [rangeStart, rangeEnd, prefs.zoom]);
+
+  const totals = useMemo(() => {
+    let late = 0;
+    let onHold = 0;
+    for (const issue of visibleIssues) {
+      const status = barStatus(issue, issue.state_id ? states[issue.state_id] : undefined, today);
+      if (status === "late") late++;
+      if (status === "on_hold") onHold++;
+    }
+    return { count: visibleIssues.length, late, onHold };
+  }, [visibleIssues, states, today]);
+
+  const leadIds = useMemo(
+    () => [...new Set((issues ?? []).map((issue) => issue.lead_id).filter(Boolean) as string[])],
+    [issues]
+  );
+
+  const selectClass =
+    "h-7 rounded-md border border-subtle bg-layer-1 px-2 text-caption-md-regular text-primary outline-none";
+
+  return (
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      {/* toolbar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-subtle px-page-x py-2">
+        <div className="flex items-center gap-1 text-caption-md-regular text-secondary">
+          <span>Group</span>
+          {[0, 1, 2].map((index) =>
+            index <= prefs.levels.length ? (
+              <span key={index} className="flex items-center gap-1">
+                {index > 0 && <ChevronRight className="size-3 text-tertiary" />}
+                <select
+                  aria-label={index === 0 ? "Group by" : `Then group by (level ${index + 1})`}
+                  className={selectClass}
+                  value={prefs.levels[index] ?? ""}
+                  onChange={(event) => setLevel(index, event.target.value as TPlannerGroupKey | "")}
+                >
+                  <option value="">{index === 0 ? "None" : "—"}</option>
+                  {GROUP_OPTIONS.filter(
+                    (option) => option.key === prefs.levels[index] || !prefs.levels.includes(option.key)
+                  ).map((option) => (
+                    <option key={option.key} value={option.key}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            ) : null
+          )}
+        </div>
+        <div className="flex items-center gap-1">
+          {PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                updatePrefs({ levels: preset.levels });
+                setCollapsed(new Set());
+              }}
+              className={`rounded-md border px-2 py-0.5 text-caption-sm-medium ${
+                preset.levels.join() === prefs.levels.join()
+                  ? "border-accent-strong bg-layer-1 text-primary"
+                  : "border-subtle text-secondary hover:bg-layer-1"
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <label className="flex h-7 items-center gap-1 rounded-md border border-subtle px-2">
+            <Search className="size-3.5 text-tertiary" />
+            <input
+              aria-label="Search work items"
+              className="w-36 bg-transparent text-caption-md-regular outline-none"
+              placeholder="Search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </label>
+          <select
+            aria-label="Filter by lead"
+            className={selectClass}
+            value={leadFilter ?? ""}
+            onChange={(event) => setLeadFilter(event.target.value || null)}
+          >
+            <option value="">All leads</option>
+            {leadIds.map((id) => (
+              <option key={id} value={id}>
+                {memberName(id)}
+              </option>
+            ))}
+          </select>
+          <label className="flex items-center gap-1 text-caption-md-regular text-secondary">
+            <input
+              type="checkbox"
+              checked={prefs.hideDone}
+              onChange={(event) => updatePrefs({ hideDone: event.target.checked })}
+            />
+            Hide done
+          </label>
+          <div className="flex overflow-hidden rounded-md border border-subtle" role="group" aria-label="Zoom">
+            {(Object.keys(ZOOMS) as TZoom[]).map((zoom) => (
+              <button
+                key={zoom}
+                type="button"
+                aria-pressed={prefs.zoom === zoom}
+                onClick={() => updatePrefs({ zoom })}
+                className={`px-2 py-0.5 text-caption-sm-medium capitalize ${
+                  prefs.zoom === zoom ? "bg-layer-1 text-primary" : "text-secondary"
+                }`}
+              >
+                {zoom}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={scrollToToday}
+            className="rounded-md border border-subtle px-2 py-0.5 text-caption-sm-medium text-secondary hover:bg-layer-1"
+          >
+            Today
+          </button>
+        </div>
+      </div>
+
+      {/* summary + legend */}
+      <div className="flex flex-wrap items-center gap-3 px-page-x py-1.5 text-caption-sm-regular text-tertiary">
+        <span>
+          {totals.count} work items · <span className="text-danger-primary">{totals.late} late</span> ·{" "}
+          <span style={{ color: BAR_STYLE.on_hold.fill }}>{totals.onHold} on hold</span>
+        </span>
+        <span className="hidden items-center gap-2 md:flex">
+          {Object.entries(BAR_STYLE).map(([key, style]) => (
+            <span key={key} className="flex items-center gap-1">
+              <span className="h-2 w-3 rounded-sm" style={{ backgroundColor: style.fill }} />
+              {style.label}
+            </span>
+          ))}
+        </span>
+        <span className="ml-auto">
+          Drag a bar to move it, its ends to change start or due. Double-click a row to schedule.
+        </span>
+      </div>
+
+      {/* sheet + timeline */}
+      <div
+        ref={scrollRef}
+        className="relative flex-1 overflow-auto"
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => setDrag(null)}
+      >
+        {isLoading && !issues && <p className="p-4 text-body-sm-regular text-tertiary">Loading work items...</p>}
+        {issues && (
+          <div style={{ width: GRID_WIDTH + timelineWidth }} className="relative">
+            {/* header */}
+            <div className="sticky top-0 z-20 flex bg-surface-1" style={{ height: HEADER_HEIGHT }}>
+              <div
+                className="sticky left-0 z-30 flex items-end border-r border-b border-subtle bg-surface-1"
+                style={{ width: GRID_WIDTH }}
+              >
+                {COLUMNS.map((column) => (
+                  <div
+                    key={column.key}
+                    className="truncate px-2 pb-1.5 text-caption-sm-medium text-tertiary"
+                    style={{ width: column.width }}
+                  >
+                    {column.label}
+                  </div>
+                ))}
+              </div>
+              <div className="relative border-b border-subtle" style={{ width: timelineWidth }}>
+                {monthMarks.map((mark) => (
+                  <div
+                    key={mark.day}
+                    className="absolute top-1 truncate border-l border-subtle pl-1 text-caption-sm-medium text-secondary"
+                    style={{ left: xOf(mark.day) }}
+                  >
+                    {mark.label}
+                  </div>
+                ))}
+                {tickDays.map((day) => (
+                  <div
+                    key={day}
+                    className={`absolute bottom-1 text-center text-caption-xs-regular ${
+                      day === today ? "font-semibold text-accent-primary" : "text-tertiary"
+                    }`}
+                    style={{ left: xOf(day), width: prefs.zoom === "day" ? pxPerDay : pxPerDay * 7 }}
+                  >
+                    {prefs.zoom === "day" ? fromDay(day).slice(8) : fromDay(day).slice(5).replace("-", "/")}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* body background: weekends + today line */}
+            <div
+              className="pointer-events-none absolute"
+              style={{ left: GRID_WIDTH, top: HEADER_HEIGHT, width: timelineWidth, height: rows.length * ROW_HEIGHT }}
+            >
+              {prefs.zoom === "day" &&
+                Array.from({ length: totalDays }, (_, i) => rangeStart + i)
+                  .filter(isWeekend)
+                  .map((day) => (
+                    <div
+                      key={day}
+                      className="absolute top-0 h-full bg-layer-1"
+                      style={{ left: xOf(day), width: pxPerDay }}
+                    />
+                  ))}
+              <div
+                className="absolute top-0 h-full w-px bg-accent-primary"
+                style={{ left: xOf(today) + pxPerDay / 2 }}
+                title="Today"
+              />
+            </div>
+
+            {rows.length === 0 && (
+              <p className="sticky left-0 p-4 text-body-sm-regular text-tertiary">No work items match.</p>
+            )}
+
+            {rows.map((row) => {
+              if (row.kind === "group") {
+                const { rollup } = row;
+                const progress = rollup.total ? Math.round((rollup.done / rollup.total) * 100) : 0;
+                return (
+                  <div key={row.key} className="flex" style={{ height: ROW_HEIGHT }}>
+                    <div
+                      className="sticky left-0 z-10 flex items-center gap-2 border-r border-b border-subtle bg-layer-1 pr-2 text-body-xs-medium text-primary"
+                      style={{ width: GRID_WIDTH, paddingLeft: 8 + row.depth * 16 }}
+                    >
+                      <button
+                        type="button"
+                        aria-label={row.collapsed ? "Expand group" : "Collapse group"}
+                        aria-expanded={!row.collapsed}
+                        onClick={() => toggleGroup(row.key)}
+                        className="flex size-5 items-center justify-center rounded-sm hover:bg-layer-2"
+                      >
+                        {row.collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                      </button>
+                      <span className="min-w-0 truncate">{renderGroupLabel(row)}</span>
+                      <span className="text-caption-sm-regular text-tertiary">{rollup.total}</span>
+                      <span className="ml-auto flex items-center gap-2 text-caption-sm-regular text-tertiary">
+                        {rollup.late > 0 && <span className="text-danger-primary">{rollup.late} late</span>}
+                        {rollup.onHold > 0 && (
+                          <span style={{ color: BAR_STYLE.on_hold.fill }}>{rollup.onHold} held</span>
+                        )}
+                        <span title="Done">{progress}%</span>
+                      </span>
+                    </div>
+                    <div className="relative border-b border-subtle bg-layer-1/50" style={{ width: timelineWidth }}>
+                      {rollup.start !== null && rollup.end !== null && (
+                        <div
+                          className="absolute top-3 h-2.5 overflow-hidden rounded-full bg-layer-3"
+                          style={{
+                            left: xOf(rollup.start),
+                            width: Math.max(pxPerDay, (rollup.end - rollup.start + 1) * pxPerDay),
+                          }}
+                          title={`${fromDay(rollup.start)} → ${fromDay(rollup.end)} · ${progress}% done`}
+                        >
+                          <div className="h-full bg-success-primary/70" style={{ width: `${progress}%` }} />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              const { issue } = row;
+              const state = issue.state_id ? states[issue.state_id] : undefined;
+              const status = barStatus(issue, state, today);
+              const [start, end] = datesFor(issue);
+              const barStart = start ?? end;
+              const barEnd = end ?? start;
+              const style = BAR_STYLE[status];
+              const isOpen = status !== "done" && status !== "cancelled";
+              const days = workingDays(start, end);
+
+              return (
+                <div key={row.key} className="group flex" style={{ height: ROW_HEIGHT }}>
+                  {/* sheet cells */}
+                  <div
+                    className="sticky left-0 z-10 flex items-center border-r border-b border-subtle bg-surface-1 group-hover:bg-layer-1"
+                    style={{ width: GRID_WIDTH }}
+                  >
+                    <div
+                      className="flex min-w-0 items-center gap-1.5 px-2"
+                      style={{ width: COLUMNS[0].width, paddingLeft: 8 + row.depth * 16 }}
+                    >
+                      <span className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: style.fill }} />
+                      <button
+                        type="button"
+                        onClick={() => openIssue(issue)}
+                        className="min-w-0 truncate text-left text-body-xs-regular text-primary hover:underline"
+                        title={issue.name}
+                      >
+                        <span className="text-tertiary">
+                          {project?.identifier}-{issue.sequence_id}
+                        </span>{" "}
+                        {issue.name}
+                      </button>
+                    </div>
+                    <div style={{ width: COLUMNS[1].width }} className="px-1">
+                      <MemberDropdown
+                        value={issue.lead_id ?? null}
+                        onChange={(value) => void patchIssue(issue.id, { lead_id: value })}
+                        projectId={projectId}
+                        multiple={false}
+                        placeholder="Lead"
+                        buttonVariant="transparent-with-text"
+                        buttonClassName="text-caption-sm-regular"
+                        buttonContainerClassName="w-full text-left"
+                        renderByDefault={false}
+                      />
+                    </div>
+                    <div style={{ width: COLUMNS[2].width }} className="px-1">
+                      <MemberDropdown
+                        value={issue.assignee_ids ?? []}
+                        onChange={(value) => void patchIssue(issue.id, { assignee_ids: value })}
+                        projectId={projectId}
+                        multiple
+                        placeholder="Assign"
+                        buttonVariant={
+                          issue.assignee_ids?.length > 1 ? "transparent-without-text" : "transparent-with-text"
+                        }
+                        buttonClassName="text-caption-sm-regular"
+                        buttonContainerClassName="w-full text-left"
+                        renderByDefault={false}
+                      />
+                    </div>
+                    <div style={{ width: COLUMNS[3].width }} className="px-1">
+                      <StateDropdown
+                        value={issue.state_id ?? undefined}
+                        onChange={(value) => void patchIssue(issue.id, { state_id: value })}
+                        projectId={projectId}
+                        buttonVariant="transparent-with-text"
+                        buttonClassName="text-caption-sm-regular"
+                        buttonContainerClassName="w-full text-left"
+                        renderByDefault={false}
+                      />
+                    </div>
+                    <div style={{ width: COLUMNS[4].width }} className="px-1">
+                      <DateDropdown
+                        value={start === null ? null : fromDay(start)}
+                        onChange={(value) =>
+                          void patchIssue(issue.id, { start_date: value ? fromDay(toDay(localIso(value))!) : null })
+                        }
+                        maxDate={end !== null ? new Date(`${fromDay(end)}T00:00:00`) : undefined}
+                        placeholder="Start"
+                        buttonVariant="transparent-with-text"
+                        buttonClassName="text-caption-sm-regular"
+                        buttonContainerClassName="w-full text-left"
+                        renderByDefault={false}
+                      />
+                    </div>
+                    <div style={{ width: COLUMNS[5].width }} className="px-1">
+                      <DateDropdown
+                        value={end === null ? null : fromDay(end)}
+                        onChange={(value) =>
+                          void patchIssue(issue.id, { target_date: value ? fromDay(toDay(localIso(value))!) : null })
+                        }
+                        minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
+                        placeholder="Due"
+                        buttonVariant="transparent-with-text"
+                        buttonClassName={`text-caption-sm-regular ${status === "late" ? "text-danger-primary" : ""}`}
+                        buttonContainerClassName="w-full text-left"
+                        renderByDefault={false}
+                      />
+                    </div>
+                    <div
+                      style={{ width: COLUMNS[6].width }}
+                      className="px-2 text-right text-caption-sm-regular text-tertiary"
+                      title="Working days"
+                    >
+                      {days ?? "–"}
+                    </div>
+                  </div>
+
+                  {/* timeline cell */}
+                  <div
+                    className="relative border-b border-subtle"
+                    style={{ width: timelineWidth }}
+                    onDoubleClick={(event) => {
+                      if (barStart !== null) return;
+                      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+                      const day = rangeStart + Math.floor((event.clientX - rect.left) / pxPerDay);
+                      void patchIssue(issue.id, { start_date: fromDay(day), target_date: fromDay(day) });
+                    }}
+                  >
+                    {barStart !== null && barEnd !== null && (
+                      <>
+                        {/* late tail: from the due date to today */}
+                        {isOpen && status === "late" && end !== null && end < today && (
+                          <div
+                            className="absolute top-[13px] h-2.5 rounded-r-sm"
+                            style={{
+                              left: xOf(end + 1),
+                              width: (today - end) * pxPerDay,
+                              backgroundImage:
+                                "repeating-linear-gradient(45deg, rgba(229,72,77,.45) 0 4px, transparent 4px 8px)",
+                            }}
+                            title={`${today - end} days past due`}
+                          />
+                        )}
+                        {start === null || end === null ? (
+                          // a single date: draw a milestone diamond
+                          <div
+                            className="absolute top-[11px] size-3.5 rotate-45 cursor-grab rounded-[2px]"
+                            style={{ left: xOf(barStart) + pxPerDay / 2 - 7, backgroundColor: style.fill }}
+                            onPointerDown={(event) => onBarPointerDown(event, issue.id, "move")}
+                            title={`${issue.name} · ${fromDay(barStart)}`}
+                          />
+                        ) : (
+                          <div
+                            className="shadow-sm absolute top-2 flex h-5 cursor-grab items-center overflow-hidden rounded-md text-caption-xs-medium text-white"
+                            style={{
+                              left: xOf(barStart),
+                              width: Math.max(pxPerDay, (barEnd - barStart + 1) * pxPerDay),
+                              backgroundColor: style.fill,
+                              backgroundImage:
+                                status === "on_hold"
+                                  ? "repeating-linear-gradient(135deg, rgba(255,255,255,.25) 0 5px, transparent 5px 10px)"
+                                  : undefined,
+                            }}
+                            onPointerDown={(event) => onBarPointerDown(event, issue.id, "move")}
+                            title={`${issue.name} · ${fromDay(barStart)} → ${fromDay(barEnd)} · ${style.label}`}
+                          >
+                            <span
+                              className="h-full w-1.5 flex-shrink-0 cursor-ew-resize bg-black/10"
+                              onPointerDown={(event) => onBarPointerDown(event, issue.id, "start")}
+                            />
+                            <span className="min-w-0 flex-1 truncate px-1">
+                              {pxPerDay * (barEnd - barStart + 1) > 60 ? issue.name : ""}
+                            </span>
+                            <span
+                              className="h-full w-1.5 flex-shrink-0 cursor-ew-resize bg-black/10"
+                              onPointerDown={(event) => onBarPointerDown(event, issue.id, "end")}
+                            />
+                          </div>
+                        )}
+                        {/* name next to short bars */}
+                        {pxPerDay * (barEnd - barStart + 1) <= 60 && (
+                          <span
+                            className="pointer-events-none absolute top-2.5 truncate text-caption-xs-regular text-secondary"
+                            style={{ left: xOf(barEnd) + pxPerDay + 6, maxWidth: 220 }}
+                          >
+                            {issue.name}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+/** Date picked in the viewer's calendar -> "YYYY-MM-DD" in that calendar. */
+const localIso = (value: Date): string =>
+  `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
