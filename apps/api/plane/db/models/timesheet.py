@@ -84,3 +84,40 @@ class TimesheetWeek(ProjectBaseModel):
 
     def __str__(self):
         return f"{self.member_id} {self.week_start} {self.status}"
+
+
+class TimesheetItemApproval(ProjectBaseModel):
+    """One work item's hours in a submitted week, approved or sent back by that item's lead or a lead of
+    one of its modules (project admins can always act). The week is approved once every item is."""
+
+    class Status(models.TextChoices):
+        SUBMITTED = "submitted", "Submitted"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Sent back"
+
+    week = models.ForeignKey("db.TimesheetWeek", on_delete=models.CASCADE, related_name="item_approvals")
+    issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, related_name="timesheet_approvals")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.SUBMITTED)
+    # the minutes that were approved; if the person changes them later the item needs approving again
+    minutes = models.PositiveIntegerField(default=0)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    note = models.TextField(blank=True, default="")
+
+    class Meta:
+        verbose_name = "Timesheet Item Approval"
+        verbose_name_plural = "Timesheet Item Approvals"
+        db_table = "timesheet_item_approvals"
+        ordering = ("week", "issue")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["week", "issue"],
+                condition=Q(deleted_at__isnull=True),
+                name="timesheet_item_approval_unique_week_issue",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.week_id} {self.issue_id} {self.status}"

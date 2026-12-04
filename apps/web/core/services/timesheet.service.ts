@@ -12,11 +12,27 @@ export type TTimesheetStatus = "draft" | "submitted" | "approved" | "rejected";
 
 export type TWorkItemRef = { id: string; identifier: string; name: string };
 
+export type TItemStatus = "submitted" | "approved" | "rejected";
+
+export type TItemApproval = {
+  status: TItemStatus;
+  approved_minutes: number | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  note: string;
+};
+
+export type TDayEntries = Record<string, { minutes: number; note: string }>;
+
 export type TWeekRow = TWorkItemRef & {
   epic: TWorkItemRef | null;
   state_group: string | null;
-  entries: Record<string, { minutes: number; note: string }>;
+  entries: TDayEntries;
   minutes: number;
+  /** null until the week is submitted */
+  approval: TItemApproval | null;
+  /** who can approve this line; empty means the project admins */
+  approvers: string[];
 };
 
 export type TWeek = {
@@ -36,6 +52,24 @@ export type TWeek = {
 };
 
 export type TWeekEntry = { issue_id: string; day: string; minutes: number; note?: string };
+
+export type TReviewItem = TItemApproval & {
+  member_id: string;
+  issue: TWorkItemRef;
+  epic: TWorkItemRef | null;
+  minutes: number;
+  entries: TDayEntries;
+  approvers: string[];
+};
+
+export type TReview = {
+  week_start: string;
+  is_admin: boolean;
+  items: TReviewItem[];
+  /** admins only: everyone's week status */
+  people: TReviewPerson[];
+  waiting_elsewhere: { week_start: string; items: number }[];
+};
 
 export type TReviewPerson = {
   member_id: string;
@@ -125,7 +159,7 @@ export class TimesheetService extends APIService {
     return unwrap(this.post(`${this.base(workspaceSlug, projectId)}/timesheets/week/submit/`, { week, action }));
   }
 
-  getReview(workspaceSlug: string, projectId: string, week: string): Promise<{ people: TReviewPerson[] }> {
+  getReview(workspaceSlug: string, projectId: string, week: string): Promise<TReview> {
     return unwrap(this.get(`${this.base(workspaceSlug, projectId)}/timesheets/review/`, { params: { week } }));
   }
 
@@ -135,14 +169,15 @@ export class TimesheetService extends APIService {
     week: string,
     memberId: string,
     action: "approve" | "reject",
-    note?: string
-  ): Promise<TReviewPerson> {
+    options: { issueIds?: string[]; note?: string } = {}
+  ): Promise<TReviewPerson & { reviewed: number }> {
     return unwrap(
       this.post(`${this.base(workspaceSlug, projectId)}/timesheets/review/`, {
         week,
         member_id: memberId,
         action,
-        note,
+        ...(options.issueIds ? { issue_ids: options.issueIds } : {}),
+        note: options.note,
       })
     );
   }

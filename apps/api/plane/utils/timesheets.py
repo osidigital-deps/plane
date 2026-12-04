@@ -7,7 +7,9 @@
 from collections import defaultdict
 from datetime import date, timedelta
 
-from plane.db.models import Issue, IssueWorkLog, ProjectMember, TimesheetWeek
+from django.utils import timezone
+
+from plane.db.models import Issue, IssueWorkLog, ModuleIssue, ProjectMember, TimesheetItemApproval, TimesheetWeek
 
 ADMIN_ROLE = 20
 MEMBER_ROLE = 15
@@ -35,6 +37,95 @@ def hours(minutes):
 def project_role(user, project_id):
     member = ProjectMember.objects.filter(project_id=project_id, member=user, is_active=True).first()
     return member.role if member else 0
+
+
+def item_leads(project_id, issue_ids):
+    """Work item id -> the people who may approve hours on it: its lead and the leads of its modules
+    (active project members only). Remove the person who logged the hours before using it."""
+    issue_ids = set(issue_ids)
+    active = set(
+        ProjectMember.objects.filter(project_id=project_id, is_active=True, role__gte=MEMBER_ROLE).values_list(
+            "member_id", flat=True
+        )
+    )
+    leads = defaultdict(set)
+    for issue_id, lead_id in Issue.all_objects.filter(pk__in=issue_ids, lead_id__isnull=False).values_list(
+        "id", "lead_id"
+    ):
+        leads[issue_id].add(lead_id)
+    for issue_id, lead_id in ModuleIssue.objects.filter(
+        issue_id__in=issue_ids, module__deleted_at__isnull=True, module__lead_id__isnull=False
+    ).values_list("issue_id", "module__lead_id"):
+        leads[issue_id].add(lead_id)
+    return {issue_id: {user for user in leads.get(issue_id, set()) if user in active} for issue_id in issue_ids}
+
+
+def approvers_of(leads, issue_id, submitter_id):
+    """Who can approve this person's hours on this item; empty means it falls to the project admins."""
+    return leads.get(issue_id, set()) - {submitter_id}
+
+
+def week_item_minutes(week):
+    """Work item id -> minutes the person logged on it in that week."""
+    totals = defaultdict(int)
+    for issue_id, minutes in IssueWorkLog.objects.filter(
+        project_id=week.project_id,
+        member_id=week.member_id,
+        day__gte=week.week_start,
+        day__lte=week.week_start + timedelta(days=6),
+    ).values_list("issue_id", "minutes"):
+        totals[issue_id] += minutes
+    return dict(totals)
+
+
+def submit_week_items(week, auto_approve_by=None):
+    """Put each work item of a week up for approval. Items already approved with the same hours stay
+    approved; `auto_approve_by` (a project admin submitting their own week) approves everything."""
+    minutes = week_item_minutes(week)
+    existing = {row.issue_id: row for row in TimesheetItemApproval.objects.filter(week=week)}
+    now = timezone.now()
+    for issue_id, row in existing.items():
+        if issue_id not in minutes:
+            TimesheetItemApproval.all_objects.filter(pk=row.pk).delete()
+    for issue_id, total in minutes.items():
+        row = existing.get(issue_id)
+        if row is None:
+            row = TimesheetItemApproval(project_id=week.project_id, week=week, issue_id=issue_id)
+        elif auto_approve_by is None and row.status == TimesheetItemApproval.Status.APPROVED and row.minutes == total:
+            continue
+        row.minutes = total
+        row.note = ""
+        if auto_approve_by is not None:
+            row.status, row.reviewed_by, row.reviewed_at = TimesheetItemApproval.Status.APPROVED, auto_approve_by, now
+        else:
+            row.status, row.reviewed_by, row.reviewed_at = TimesheetItemApproval.Status.SUBMITTED, None, None
+        row.save()
+    refresh_week_status(week)
+
+
+def refresh_week_status(week):
+    """A week is approved once every item is, sent back while any item is, otherwise waiting."""
+    rows = list(TimesheetItemApproval.objects.filter(week=week).select_related("issue__project"))
+    if not rows:
+        return week
+    statuses = {row.status for row in rows}
+    if statuses == {TimesheetItemApproval.Status.APPROVED}:
+        last = max(rows, key=lambda row: row.reviewed_at or timezone.now())
+        week.status = TimesheetWeek.Status.APPROVED
+        week.reviewed_by_id, week.reviewed_at, week.review_note = last.reviewed_by_id, last.reviewed_at, ""
+    elif TimesheetItemApproval.Status.REJECTED in statuses:
+        sent_back = [row for row in rows if row.status == TimesheetItemApproval.Status.REJECTED]
+        last = max(sent_back, key=lambda row: row.reviewed_at or timezone.now())
+        week.status = TimesheetWeek.Status.REJECTED
+        week.reviewed_by_id, week.reviewed_at = last.reviewed_by_id, last.reviewed_at
+        week.review_note = "\n".join(
+            f"{row.issue.project.identifier}-{row.issue.sequence_id}: {row.note}" for row in sent_back
+        )[:2000]
+    else:
+        week.status = TimesheetWeek.Status.SUBMITTED
+        week.reviewed_by_id, week.reviewed_at, week.review_note = None, None, ""
+    week.save()
+    return week
 
 
 def issue_index(project_id):
@@ -103,6 +194,10 @@ def build_report(project_id, start, end, member_id=None):
     if member_id:
         statuses = statuses.filter(member_id=member_id)
     status_of = {(row.member_id, row.week_start): row.status for row in statuses}
+    item_status = {
+        (row.week.member_id, row.week.week_start, row.issue_id): row.status
+        for row in TimesheetItemApproval.objects.filter(week__in=statuses).select_related("week")
+    }
 
     by_member = defaultdict(lambda: {"minutes": 0, "approved": 0, "submitted": 0, "draft": 0})
     by_epic = defaultdict(lambda: {"minutes": 0, "members": set(), "items": set()})
@@ -115,7 +210,11 @@ def build_report(project_id, start, end, member_id=None):
         minutes = log["minutes"]
         member = log["member_id"]
         week = week_start(log["day"])
-        state = status_of.get((member, week), TimesheetWeek.Status.DRAFT)
+        state = item_status.get(
+            (member, week, log["issue_id"]), status_of.get((member, week), TimesheetWeek.Status.DRAFT)
+        )
+        if status_of.get((member, week)) == TimesheetWeek.Status.DRAFT and state != "approved":
+            state = TimesheetWeek.Status.DRAFT
         bucket = by_member[member]
         bucket["minutes"] += minutes
         if state == TimesheetWeek.Status.APPROVED:

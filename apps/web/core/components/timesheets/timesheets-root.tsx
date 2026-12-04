@@ -36,7 +36,8 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
   const tabs: { key: TTab; label: string }[] = [
     { key: "week", label: "My week" },
     { key: "reports", label: isAdmin ? "Reports" : "My hours" },
-    ...(isAdmin ? [{ key: "approvals" as const, label: "Approvals" }] : []),
+    // leads approve hours on their work items, so everyone gets the tab
+    { key: "approvals", label: "Approvals" },
   ];
 
   return (
@@ -63,7 +64,7 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
         <TimesheetWeekGrid workspaceSlug={workspaceSlug} projectId={projectId} week={week} onWeekChange={setWeek} />
       )}
       {tab === "reports" && <TimesheetReport workspaceSlug={workspaceSlug} projectId={projectId} />}
-      {tab === "approvals" && isAdmin && <TimesheetApprovals workspaceSlug={workspaceSlug} projectId={projectId} />}
+      {tab === "approvals" && <TimesheetApprovals workspaceSlug={workspaceSlug} projectId={projectId} />}
     </div>
   );
 });

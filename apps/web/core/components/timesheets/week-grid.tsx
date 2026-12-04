@@ -15,7 +15,7 @@ import { CustomSearchSelect } from "@plane/ui";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
 // services
-import type { TTimesheetStatus, TWeek, TWorkItemRef } from "@/services/timesheet.service";
+import type { TItemStatus, TTimesheetStatus, TWeek, TWeekRow, TWorkItemRef } from "@/services/timesheet.service";
 import { timesheetService } from "@/services/timesheet.service";
 // local
 import {
@@ -37,6 +37,13 @@ export const STATUS_STYLE: Record<TTimesheetStatus, { label: string; className: 
   rejected: { label: "Sent back", className: "bg-danger-primary/10 text-danger-primary" },
 };
 
+/** One work item's approval in a submitted week. */
+export const ITEM_STATUS_STYLE: Record<TItemStatus, { label: string; className: string }> = {
+  submitted: { label: "Waiting", className: STATUS_STYLE.submitted.className },
+  approved: { label: "Approved", className: STATUS_STYLE.approved.className },
+  rejected: { label: "Sent back", className: STATUS_STYLE.rejected.className },
+};
+
 const cellKey = (issueId: string, day: string) => `${issueId}|${day}`;
 
 const errorMessage = (error: unknown, fallback: string) => (error as { error?: string } | undefined)?.error ?? fallback;
@@ -50,7 +57,13 @@ type Props = {
   onWeekChange: (week: string) => void;
 };
 
-type TRow = TWorkItemRef & { epic: TWorkItemRef | null; entries: TWeek["rows"][number]["entries"]; minutes: number };
+type TRow = TWorkItemRef & {
+  epic: TWorkItemRef | null;
+  entries: TWeek["rows"][number]["entries"];
+  minutes: number;
+  approval?: TWeekRow["approval"];
+  approvers?: string[];
+};
 
 export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Props) {
   const { workspaceSlug, projectId, memberId, week, onWeekChange } = props;
@@ -108,11 +121,16 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
   const changeStatus = async (action: "submit" | "withdraw") => {
     setBusy(true);
     try {
-      await timesheetService.setWeekStatus(workspaceSlug, projectId, week, action);
+      const result = await timesheetService.setWeekStatus(workspaceSlug, projectId, week, action);
       await mutate();
       setToast({
         type: TOAST_TYPE.SUCCESS,
-        title: action === "submit" ? "Week submitted for approval" : "Week withdrawn; you can edit it again",
+        title:
+          action === "withdraw"
+            ? "Week withdrawn; you can edit it again"
+            : result.status === "approved"
+              ? "Week submitted and approved"
+              : "Week submitted; each work item's lead will approve its hours",
       });
     } catch (error) {
       setToast({ type: TOAST_TYPE.ERROR, title: "Could not update the week", message: errorMessage(error, "") });
@@ -138,6 +156,9 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
   const today = todayIso();
   const days = data?.days ?? Array.from({ length: 7 }, (_, i) => addDays(week, i));
   const person = memberId ? getUserDetails(memberId) : undefined;
+  const showApproval = rows.some((row) => row.approval);
+  const names = (ids: string[] | undefined) =>
+    ids && ids.length ? ids.map((id) => getUserDetails(id)?.display_name ?? "a lead").join(" or ") : "a project admin";
 
   return (
     <div className="flex flex-col gap-3">
@@ -193,14 +214,14 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
 
       {status === "rejected" && (
         <div className="border-danger-primary/30 rounded-md border bg-danger-primary/5 px-3 py-2 text-body-xs-regular">
-          <span className="font-medium text-danger-primary">Sent back for changes.</span>{" "}
-          {data?.review_note || "Update the hours and submit again."}
+          <span className="font-medium text-danger-primary">Some hours were sent back.</span>{" "}
+          {data?.review_note || "Update the hours and submit again."} Approved work items stay approved unless you
+          change their hours.
         </div>
       )}
       {status === "approved" && (
         <p className="text-body-xs-regular text-tertiary">
-          Approved{data?.reviewed_by ? ` by ${getUserDetails(data.reviewed_by)?.display_name ?? "an admin"}` : ""}. It
-          can no longer be changed.
+          Every work item is approved. The week can no longer be changed.
         </p>
       )}
 
@@ -218,19 +239,20 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
                 </th>
               ))}
               <th className="w-[72px] px-2 py-2 text-right font-medium">Total</th>
+              {showApproval && <th className="w-[120px] px-2 py-2 text-left font-medium">Approval</th>}
             </tr>
           </thead>
           <tbody>
             {isLoading && !data && (
               <tr>
-                <td colSpan={9} className="px-3 py-4 text-tertiary">
+                <td colSpan={showApproval ? 10 : 9} className="px-3 py-4 text-tertiary">
                   Loading…
                 </td>
               </tr>
             )}
             {data && rows.length === 0 && (
               <tr>
-                <td colSpan={9} className="px-3 py-4 text-tertiary">
+                <td colSpan={showApproval ? 10 : 9} className="px-3 py-4 text-tertiary">
                   {readOnly ? "No hours logged this week." : "No hours yet. Add a work item below to start logging."}
                 </td>
               </tr>
@@ -284,11 +306,38 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
                   );
                 })}
                 <td className="px-2 py-1.5 text-right font-medium">{formatHours(row.minutes, "–")}</td>
+                {showApproval && (
+                  <td className="px-2 py-1.5">
+                    {row.approval && (
+                      <span
+                        className={`rounded-sm px-1.5 py-0.5 text-caption-sm-medium ${ITEM_STATUS_STYLE[row.approval.status].className}`}
+                        title={
+                          row.approval.status === "submitted"
+                            ? `Waiting for ${names(row.approvers)}`
+                            : `${ITEM_STATUS_STYLE[row.approval.status].label} by ${
+                                (row.approval.reviewed_by && getUserDetails(row.approval.reviewed_by)?.display_name) ??
+                                "a reviewer"
+                              }${row.approval.note ? `: ${row.approval.note}` : ""}`
+                        }
+                      >
+                        {ITEM_STATUS_STYLE[row.approval.status].label}
+                      </span>
+                    )}
+                    {row.approval?.status === "submitted" && (
+                      <div className="truncate text-caption-sm-regular text-tertiary">{names(row.approvers)}</div>
+                    )}
+                    {row.approval?.status === "rejected" && row.approval.note && (
+                      <div className="truncate text-caption-sm-regular text-danger-primary" title={row.approval.note}>
+                        {row.approval.note}
+                      </div>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
             {!readOnly && (
               <tr className="border-t border-subtle">
-                <td colSpan={9} className="px-3 py-1.5">
+                <td colSpan={showApproval ? 10 : 9} className="px-3 py-1.5">
                   <CustomSearchSelect
                     value={null}
                     onChange={(value: string) => {
@@ -321,6 +370,7 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
                 );
               })}
               <td className="px-2 py-2 text-right">{formatHours(data?.total_minutes ?? 0, "0")}</td>
+              {showApproval && <td />}
             </tr>
           </tfoot>
         </table>
@@ -328,7 +378,7 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
       {!readOnly && (
         <p className="text-caption-sm-regular text-tertiary">
           Type hours as 1.5, 1:30 or 45m and press Enter or Tab to save. Clear a cell to remove it. Submit the week when
-          it is complete; an admin then approves it.
+          it is complete; each work item's lead (or its module's lead) then approves its hours.
         </p>
       )}
     </div>

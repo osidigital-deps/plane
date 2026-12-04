@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Timesheets: log hours against work items, submit the week, admins approve and see the reports."""
+"""Timesheets: log hours against work items, submit the week, and each work item's hours are approved by
+that item's lead or a lead of one of its modules (project admins can always act, and their own weeks are
+approved on submit). Reports for everyone, scoped to your own hours unless you are an admin."""
 
 # Python imports
+import uuid
 from collections import defaultdict
 from datetime import timedelta
 
@@ -20,19 +23,31 @@ from rest_framework.response import Response
 # Module imports
 from . import BaseAPIView
 from plane.app.permissions import ROLE, ProjectEntityPermission, allow_permission
-from plane.db.models import Issue, IssueAssignee, IssueWorkLog, ProjectMember, TimesheetWeek
+from plane.db.models import (
+    Issue,
+    IssueAssignee,
+    IssueWorkLog,
+    ProjectMember,
+    TimesheetItemApproval,
+    TimesheetWeek,
+)
 from plane.db.models.timesheet import MINUTES_PER_DAY
 from plane.utils.timesheets import (
     ADMIN_ROLE,
     MEMBER_ROLE,
+    approvers_of,
     build_report,
     epic_of,
     hours,
     issue_index,
     issue_summary,
+    item_leads,
     parents_in,
     parse_day,
     project_role,
+    refresh_week_status,
+    submit_week_items,
+    week_item_minutes,
     week_start,
 )
 
@@ -61,9 +76,26 @@ def _week_payload(record):
     }
 
 
+def _uuid(value):
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _approval_payload(approval):
+    return {
+        "status": approval.status,
+        "approved_minutes": approval.minutes if approval.status == TimesheetItemApproval.Status.APPROVED else None,
+        "reviewed_by": str(approval.reviewed_by_id) if approval.reviewed_by_id else None,
+        "reviewed_at": approval.reviewed_at,
+        "note": approval.note,
+    }
+
+
 def _locked_error():
     return Response(
-        {"error": "This week has been submitted. Withdraw it (or ask an admin to send it back) to change it."},
+        {"error": "This week has been submitted. Withdraw it (or ask an approver to send it back) to change it."},
         status=status.HTTP_409_CONFLICT,
     )
 
@@ -155,6 +187,16 @@ class TimesheetWeekEndpoint(BaseAPIView):
             )
         candidates.sort(key=lambda row: (not row["mine"], row["identifier"]))
 
+        record = _week_record(project_id, member_id, monday)
+        approvals = (
+            {a.issue_id: a for a in TimesheetItemApproval.objects.filter(week=record)} if record is not None else {}
+        )
+        leads = item_leads(project_id, rows.keys())
+        for issue_id, row in rows.items():
+            approval = approvals.get(issue_id)
+            row["approval"] = _approval_payload(approval) if approval else None
+            row["approvers"] = sorted(str(user) for user in approvers_of(leads, issue_id, _uuid(member_id)))
+
         by_day = defaultdict(int)
         for row in rows.values():
             for day, entry in row["entries"].items():
@@ -165,7 +207,7 @@ class TimesheetWeekEndpoint(BaseAPIView):
                 "week_start": monday.isoformat(),
                 "days": [d.isoformat() for d in days],
                 "member_id": member_id,
-                **_week_payload(_week_record(project_id, member_id, monday)),
+                **_week_payload(record),
                 "rows": sorted(rows.values(), key=lambda row: row["identifier"]),
                 "candidates": candidates[:500],
                 "day_totals": {d.isoformat(): by_day[d.isoformat()] for d in days},
@@ -235,75 +277,199 @@ class TimesheetSubmitEndpoint(BaseAPIView):
             ).exists()
             if not logged:
                 return Response({"error": "Log some hours before submitting the week"}, status=400)
-            record.status = TimesheetWeek.Status.SUBMITTED
-            record.submitted_at = timezone.now()
+            is_admin = project_role(request.user, project_id) >= ADMIN_ROLE
+            with transaction.atomic():
+                record.status = TimesheetWeek.Status.SUBMITTED
+                record.submitted_at = timezone.now()
+                record.save()
+                # a project admin's own hours need no one else's approval
+                submit_week_items(record, auto_approve_by=request.user if is_admin else None)
         elif action == "withdraw":
             if record.status != TimesheetWeek.Status.SUBMITTED:
                 return Response(
                     {"error": "Only a submitted week that is not yet approved can be withdrawn"},
                     status=status.HTTP_409_CONFLICT,
                 )
-            record.status = TimesheetWeek.Status.DRAFT
-            record.submitted_at = None
+            with transaction.atomic():
+                # items already approved stay approved unless their hours change
+                TimesheetItemApproval.all_objects.filter(
+                    week=record, status=TimesheetItemApproval.Status.SUBMITTED
+                ).delete()
+                record.status = TimesheetWeek.Status.DRAFT
+                record.submitted_at = None
+                record.save()
         else:
             return Response({"error": "action must be submit or withdraw"}, status=status.HTTP_400_BAD_REQUEST)
-        record.save()
         return Response({"week_start": monday.isoformat(), **_week_payload(record)}, status=status.HTTP_200_OK)
 
 
 class TimesheetReviewEndpoint(BaseAPIView):
     """
-    GET  ?week=YYYY-MM-DD           -> everyone's status and hours for the week (admins)
-    POST {week, member_id, action: "approve" | "reject", note?}
+    GET  ?week=YYYY-MM-DD  -> the work item lines of that week you can approve (admins: all of them, plus
+                              everyone's week status), and how many lines wait for you in other weeks
+    POST {week, member_id, issue_ids?: [...], action: "approve" | "reject", note?}
+         -> approve or send back those lines of a person's week (default: every line waiting for you)
     """
 
     permission_classes = [ProjectEntityPermission]
 
-    @allow_permission([ROLE.ADMIN])
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def get(self, request, slug, project_id):
         monday = week_start(parse_day(request.query_params.get("week"), timezone.localdate()))
-        members = ProjectMember.objects.filter(
-            project_id=project_id, is_active=True, role__gte=MEMBER_ROLE
-        ).values_list("member_id", flat=True)
-        logged = dict(
-            IssueWorkLog.objects.filter(project_id=project_id, day__gte=monday, day__lte=monday + timedelta(days=6))
-            .values_list("member_id")
-            .annotate(total=Sum("minutes"))
-            .values_list("member_id", "total")
+        is_admin = project_role(request.user, project_id) >= ADMIN_ROLE
+        me = request.user.id
+
+        approvals = list(
+            TimesheetItemApproval.objects.filter(project_id=project_id)
+            .exclude(week__status=TimesheetWeek.Status.DRAFT)
+            .select_related("week")
         )
-        records = {r.member_id: r for r in TimesheetWeek.objects.filter(project_id=project_id, week_start=monday)}
-        people = []
-        for member_id in set(members) | set(logged):
-            people.append(
+        leads = item_leads(project_id, {a.issue_id for a in approvals})
+
+        def can_review(approval):
+            return is_admin or me in approvers_of(leads, approval.issue_id, approval.week.member_id)
+
+        mine = [a for a in approvals if can_review(a)]
+        elsewhere = defaultdict(int)
+        for approval in mine:
+            if approval.week.week_start != monday and approval.status == TimesheetItemApproval.Status.SUBMITTED:
+                elsewhere[approval.week.week_start] += 1
+        this_week = [a for a in mine if a.week.week_start == monday]
+
+        logs = defaultdict(dict)
+        for log in IssueWorkLog.objects.filter(
+            project_id=project_id,
+            day__gte=monday,
+            day__lte=monday + timedelta(days=6),
+            member_id__in={a.week.member_id for a in this_week},
+        ).values("member_id", "issue_id", "day", "minutes", "note"):
+            logs[(log["member_id"], log["issue_id"])][log["day"].isoformat()] = {
+                "minutes": log["minutes"],
+                "note": log["note"],
+            }
+        index = issue_index(project_id)
+        parents = parents_in(index)
+        items = []
+        for approval in this_week:
+            entries = logs.get((approval.week.member_id, approval.issue_id), {})
+            epic = epic_of(approval.issue_id, index, parents)
+            items.append(
                 {
-                    "member_id": str(member_id),
-                    "hours": hours(logged.get(member_id, 0)),
-                    **_week_payload(records.get(member_id)),
+                    "member_id": str(approval.week.member_id),
+                    "issue": issue_summary(approval.issue_id, index)
+                    or {"id": str(approval.issue_id), "identifier": "", "name": "Deleted"},
+                    "epic": issue_summary(epic, index) if epic and epic != approval.issue_id else None,
+                    "minutes": sum(entry["minutes"] for entry in entries.values()),
+                    "entries": entries,
+                    "approvers": sorted(
+                        str(user) for user in approvers_of(leads, approval.issue_id, approval.week.member_id)
+                    ),
+                    **_approval_payload(approval),
                 }
             )
-        order = {"submitted": 0, "rejected": 1, "draft": 2, "approved": 3}
-        people.sort(key=lambda row: (order.get(row["status"], 9), -row["hours"]))
-        return Response({"week_start": monday.isoformat(), "people": people}, status=status.HTTP_200_OK)
+        order = {"submitted": 0, "rejected": 1, "approved": 2}
+        items.sort(key=lambda row: (order.get(row["status"], 9), row["member_id"], row["issue"]["identifier"]))
 
-    @allow_permission([ROLE.ADMIN])
+        people = []
+        if is_admin:
+            members = ProjectMember.objects.filter(
+                project_id=project_id, is_active=True, role__gte=MEMBER_ROLE
+            ).values_list("member_id", flat=True)
+            logged = dict(
+                IssueWorkLog.objects.filter(project_id=project_id, day__gte=monday, day__lte=monday + timedelta(days=6))
+                .values_list("member_id")
+                .annotate(total=Sum("minutes"))
+                .values_list("member_id", "total")
+            )
+            records = {r.member_id: r for r in TimesheetWeek.objects.filter(project_id=project_id, week_start=monday)}
+            for member_id in set(members) | set(logged):
+                people.append(
+                    {
+                        "member_id": str(member_id),
+                        "hours": hours(logged.get(member_id, 0)),
+                        **_week_payload(records.get(member_id)),
+                    }
+                )
+            week_order = {"submitted": 0, "rejected": 1, "draft": 2, "approved": 3}
+            people.sort(key=lambda row: (week_order.get(row["status"], 9), -row["hours"]))
+
+        return Response(
+            {
+                "week_start": monday.isoformat(),
+                "is_admin": is_admin,
+                "items": items,
+                "people": people,
+                "waiting_elsewhere": [
+                    {"week_start": week.isoformat(), "items": count} for week, count in sorted(elsewhere.items())
+                ],
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def post(self, request, slug, project_id):
         monday = week_start(parse_day(request.data.get("week"), timezone.localdate()))
         action = request.data.get("action")
-        record = _week_record(project_id, request.data.get("member_id"), monday)
-        if record is None or record.status not in (TimesheetWeek.Status.SUBMITTED, TimesheetWeek.Status.APPROVED):
-            return Response({"error": "That week has not been submitted"}, status=status.HTTP_409_CONFLICT)
-        if action == "approve":
-            record.status = TimesheetWeek.Status.APPROVED
-        elif action == "reject":
-            record.status = TimesheetWeek.Status.REJECTED
-        else:
+        if action not in ("approve", "reject"):
             return Response({"error": "action must be approve or reject"}, status=status.HTTP_400_BAD_REQUEST)
-        record.reviewed_by = request.user
-        record.reviewed_at = timezone.now()
-        record.review_note = str(request.data.get("note") or "")[:2000]
-        record.save()
+        note = str(request.data.get("note") or "").strip()[:2000]
+        if action == "reject" and not note:
+            return Response({"error": "Say what to change when sending hours back"}, status=400)
+        record = _week_record(project_id, _uuid(request.data.get("member_id")), monday)
+        if record is None or record.status == TimesheetWeek.Status.DRAFT:
+            return Response({"error": "That week has not been submitted"}, status=status.HTTP_409_CONFLICT)
+
+        is_admin = project_role(request.user, project_id) >= ADMIN_ROLE
+        rows = list(TimesheetItemApproval.objects.filter(week=record))
+        leads = item_leads(project_id, {row.issue_id for row in rows})
+
+        def allowed(row):
+            return is_admin or request.user.id in approvers_of(leads, row.issue_id, record.member_id)
+
+        requested = request.data.get("issue_ids")
+        if requested is None and request.data.get("issue_id"):
+            requested = [request.data.get("issue_id")]
+        if requested is not None:
+            wanted = {_uuid(value) for value in requested if value}
+            rows = [row for row in rows if row.issue_id in wanted]
+            if not rows or len(rows) != len(wanted):
+                return Response({"error": "Those work items are not in this week"}, status=400)
+            if not all(allowed(row) for row in rows):
+                return Response(
+                    {"error": "Only the work item's lead, a lead of its module, or a project admin can review it"},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            reviewable = (
+                (TimesheetItemApproval.Status.SUBMITTED, TimesheetItemApproval.Status.REJECTED)
+                if action == "approve"
+                else (TimesheetItemApproval.Status.SUBMITTED, TimesheetItemApproval.Status.APPROVED)
+            )
+        else:
+            rows = [row for row in rows if allowed(row)]
+            reviewable = (TimesheetItemApproval.Status.SUBMITTED,)
+        rows = [row for row in rows if row.status in reviewable]
+        if not rows:
+            return Response({"error": "Nothing waiting for you to review"}, status=status.HTTP_409_CONFLICT)
+
+        logged = week_item_minutes(record)
+        now = timezone.now()
+        with transaction.atomic():
+            for row in rows:
+                if action == "approve":
+                    row.status = TimesheetItemApproval.Status.APPROVED
+                    row.minutes = logged.get(row.issue_id, 0)
+                else:
+                    row.status = TimesheetItemApproval.Status.REJECTED
+                row.reviewed_by, row.reviewed_at, row.note = request.user, now, note
+                row.save()
+            refresh_week_status(record)
         return Response(
-            {"week_start": monday.isoformat(), "member_id": str(record.member_id), **_week_payload(record)},
+            {
+                "week_start": monday.isoformat(),
+                "member_id": str(record.member_id),
+                "reviewed": len(rows),
+                **_week_payload(record),
+            },
             status=status.HTTP_200_OK,
         )
 

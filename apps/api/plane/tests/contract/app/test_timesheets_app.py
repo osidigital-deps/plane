@@ -8,8 +8,20 @@ from datetime import date
 
 import pytest
 
-from plane.db.models import Issue, IssueAssignee, IssueWorkLog, Project, ProjectMember, State, TimesheetWeek, User
-from plane.db.models import WorkspaceMember
+from plane.db.models import (
+    Issue,
+    IssueAssignee,
+    IssueWorkLog,
+    Module,
+    ModuleIssue,
+    Project,
+    ProjectMember,
+    State,
+    TimesheetItemApproval,
+    TimesheetWeek,
+    User,
+    WorkspaceMember,
+)
 
 MONDAY = date(2026, 11, 30)
 
@@ -186,9 +198,209 @@ class TestSubmitAndReview:
         )
 
     @pytest.mark.django_db
-    def test_only_admins_review(self, teammate_client, workspace, project):
+    def test_members_without_lines_see_nothing_to_review(self, teammate_client, workspace, project):
         url = f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-11-30"
-        assert teammate_client.get(url).status_code == 403
+        body = teammate_client.get(url).json()
+        assert (body["is_admin"], body["items"], body["people"]) == (False, [], [])
+
+
+def _member(workspace, project, email):
+    user = User.objects.create_user(email=email, username=email.split("@")[0])
+    WorkspaceMember.objects.create(workspace=workspace, member=user, role=15)
+    ProjectMember.objects.create(workspace=workspace, project=project, member=user, role=15, is_active=True)
+    return user
+
+
+def _client(user):
+    from rest_framework.test import APIClient
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return client
+
+
+@pytest.mark.contract
+class TestItemApprovals:
+    """Each work item's hours go to its lead or a lead of its modules; any one of them can approve."""
+
+    @pytest.fixture
+    def setup(self, workspace, project, states, teammate):
+        lead = _member(workspace, project, "lead@example.com")
+        module_lead = _member(workspace, project, "modlead@example.com")
+        outsider = _member(workspace, project, "other@example.com")
+        led = _issue(project, states["todo"], name="Led item", lead=lead)
+        in_module = _issue(project, states["todo"], name="Module item")
+        module = Module.objects.create(name="Agents", project=project, workspace=workspace, lead=module_lead)
+        ModuleIssue.objects.create(module=module, issue=in_module, project=project, workspace=workspace)
+        unled = _issue(project, states["todo"], name="Nobody leads")
+        return {
+            "lead": lead,
+            "module_lead": module_lead,
+            "outsider": outsider,
+            "led": led,
+            "in_module": in_module,
+            "unled": unled,
+        }
+
+    def _log_and_submit(self, client, workspace, project, items, minutes=60):
+        response = _put(
+            client,
+            workspace.slug,
+            project.id,
+            [{"issue_id": str(item.id), "day": "2026-12-01", "minutes": minutes} for item in items],
+        )
+        assert response.status_code == 200, response.content
+        submitted = client.post(
+            f"{_base(workspace.slug, project.id)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json"
+        )
+        assert submitted.status_code == 200, submitted.content
+        return submitted.json()
+
+    def _review(self, client, workspace, project, member, items, action="approve", note=""):
+        return client.post(
+            f"{_base(workspace.slug, project.id)}/timesheets/review/",
+            {
+                "week": "2026-11-30",
+                "member_id": str(member.id),
+                "issue_ids": [str(item.id) for item in items],
+                "action": action,
+                "note": note,
+            },
+            format="json",
+        )
+
+    @pytest.mark.django_db
+    def test_admin_week_is_approved_on_submit(self, session_client, workspace, project, states, create_user):
+        task = _issue(project, states["todo"])
+        body = self._log_and_submit(session_client, workspace, project, [task])
+        assert body["status"] == "approved"
+        approval = TimesheetItemApproval.objects.get(issue=task)
+        assert (approval.status, approval.minutes, approval.reviewed_by_id) == ("approved", 60, create_user.id)
+
+    @pytest.mark.django_db
+    def test_each_lead_approves_their_own_lines(self, teammate_client, workspace, project, teammate, setup):
+        week = self._log_and_submit(teammate_client, workspace, project, [setup["led"], setup["in_module"]])
+        assert week["status"] == "submitted"
+
+        # each lead sees only the line they can approve, with its hours per day
+        lead_view = (
+            _client(setup["lead"]).get(f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-11-30").json()
+        )
+        (line,) = lead_view["items"]
+        assert line["issue"]["name"] == "Led item" and line["minutes"] == 60 and line["status"] == "submitted"
+        assert line["entries"]["2026-12-01"]["minutes"] == 60
+        assert line["approvers"] == [str(setup["lead"].id)]
+        assert (
+            _client(setup["outsider"])
+            .get(f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-11-30")
+            .json()["items"]
+            == []
+        )
+
+        # nobody can act on a line that is not theirs
+        assert (
+            self._review(_client(setup["lead"]), workspace, project, teammate, [setup["in_module"]]).status_code == 403
+        )
+        assert self._review(_client(setup["outsider"]), workspace, project, teammate, [setup["led"]]).status_code == 403
+
+        first = self._review(_client(setup["lead"]), workspace, project, teammate, [setup["led"]])
+        assert first.status_code == 200, first.content
+        assert first.json()["status"] == "submitted"  # still waiting on the module line
+        second = self._review(_client(setup["module_lead"]), workspace, project, teammate, [setup["in_module"]])
+        assert second.json()["status"] == "approved"
+
+        grid = teammate_client.get(f"{_base(workspace.slug, project.id)}/timesheets/week/?week=2026-11-30").json()
+        assert grid["status"] == "approved"
+        assert {row["name"]: row["approval"]["status"] for row in grid["rows"]} == {
+            "Led item": "approved",
+            "Module item": "approved",
+        }
+
+    @pytest.mark.django_db
+    def test_send_back_one_line_reopens_the_week(self, teammate_client, workspace, project, teammate, setup):
+        self._log_and_submit(teammate_client, workspace, project, [setup["led"], setup["in_module"]])
+        self._review(_client(setup["lead"]), workspace, project, teammate, [setup["led"]])
+        no_note = self._review(
+            _client(setup["module_lead"]), workspace, project, teammate, [setup["in_module"]], action="reject"
+        )
+        assert no_note.status_code == 400
+        sent_back = self._review(
+            _client(setup["module_lead"]),
+            workspace,
+            project,
+            teammate,
+            [setup["in_module"]],
+            action="reject",
+            note="too much",
+        )
+        assert sent_back.json()["status"] == "rejected"
+        assert "too much" in sent_back.json()["review_note"]
+
+        # the week can be edited again; the approved line stays approved if its hours do not change
+        fixed = _put(
+            teammate_client,
+            workspace.slug,
+            project.id,
+            [{"issue_id": str(setup["in_module"].id), "day": "2026-12-01", "minutes": 30}],
+        )
+        assert fixed.status_code == 200
+        teammate_client.post(
+            f"{_base(workspace.slug, project.id)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json"
+        )
+        statuses = dict(TimesheetItemApproval.objects.values_list("issue__name", "status"))
+        assert statuses == {"Led item": "approved", "Module item": "submitted"}
+
+        # changing an approved line's hours puts it up for approval again
+        teammate_client.post(
+            f"{_base(workspace.slug, project.id)}/timesheets/week/submit/",
+            {"week": "2026-11-30", "action": "withdraw"},
+            format="json",
+        )
+        _put(
+            teammate_client,
+            workspace.slug,
+            project.id,
+            [{"issue_id": str(setup["led"].id), "day": "2026-12-02", "minutes": 15}],
+        )
+        teammate_client.post(
+            f"{_base(workspace.slug, project.id)}/timesheets/week/submit/", {"week": "2026-11-30"}, format="json"
+        )
+        assert TimesheetItemApproval.objects.get(issue=setup["led"]).status == "submitted"
+
+    @pytest.mark.django_db
+    def test_no_lead_or_own_lead_falls_to_admins(self, session_client, workspace, project, states, teammate, setup):
+        own = _issue(project, states["todo"], name="Self led", lead=teammate)
+        self._log_and_submit(_client(teammate), workspace, project, [setup["unled"], own])
+        # the submitter can't approve their own hours; nobody else leads these, so admins do
+        assert self._review(_client(teammate), workspace, project, teammate, [own]).status_code == 403
+        admin_view = session_client.get(
+            f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-11-30"
+        ).json()
+        assert admin_view["is_admin"] and {line["approvers"] == [] for line in admin_view["items"]} == {True}
+        # an admin approves everything waiting in one go
+        response = session_client.post(
+            f"{_base(workspace.slug, project.id)}/timesheets/review/",
+            {"week": "2026-11-30", "member_id": str(teammate.id), "action": "approve"},
+            format="json",
+        )
+        assert response.json()["status"] == "approved" and response.json()["reviewed"] == 2
+
+    @pytest.mark.django_db
+    def test_lines_waiting_in_other_weeks_are_counted(self, teammate_client, workspace, project, teammate, setup):
+        self._log_and_submit(teammate_client, workspace, project, [setup["led"]])
+        body = (
+            _client(setup["lead"]).get(f"{_base(workspace.slug, project.id)}/timesheets/review/?week=2026-12-07").json()
+        )
+        assert body["items"] == [] and body["waiting_elsewhere"] == [{"week_start": "2026-11-30", "items": 1}]
+
+    @pytest.mark.django_db
+    def test_report_counts_hours_per_line(self, session_client, teammate_client, workspace, project, teammate, setup):
+        self._log_and_submit(teammate_client, workspace, project, [setup["led"], setup["in_module"]], minutes=120)
+        self._review(_client(setup["lead"]), workspace, project, teammate, [setup["led"]])
+        totals = session_client.get(
+            f"{_base(workspace.slug, project.id)}/timesheets/report/?from=2026-11-30&to=2026-12-06"
+        ).json()["totals"]
+        assert (totals["approved_hours"], totals["submitted_hours"], totals["draft_hours"]) == (2.0, 2.0, 0.0)
 
 
 @pytest.mark.contract
