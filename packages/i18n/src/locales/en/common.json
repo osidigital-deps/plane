@@ -520,6 +520,7 @@
       "last_updated": "Last updated",
       "start_date": "Start date",
       "due_date": "Due date",
+      "actual_end_date": "Actual end date",
       "asc": "Ascending",
       "desc": "Descending",
       "updated_on": "Updated on"

@@ -11,6 +11,7 @@ import { useParams } from "next/navigation";
 // icons
 import {
   TagIcon,
+  CalendarCheck,
   CirclePause,
   CopyPlus,
   Crown,
@@ -221,6 +222,29 @@ const activityDetails: {
       </>
     ),
     icon: <FolderInput size={12} className="text-secondary" aria-hidden="true" />,
+  },
+  actual_end_date: {
+    message: (activity, showIssue) => (
+      <>
+        {activity.new_value ? "set the actual end date" : "cleared the actual end date"}
+        {showIssue && (
+          <>
+            {" "}
+            of <IssueLink activity={activity} />
+          </>
+        )}
+        {activity.new_value && (
+          <>
+            {" "}
+            to{" "}
+            <span className="font-medium whitespace-nowrap text-primary">
+              {renderFormattedDate(activity.new_value)}
+            </span>
+          </>
+        )}
+      </>
+    ),
+    icon: <CalendarCheck size={12} className="text-secondary" aria-hidden="true" />,
   },
   held_for: {
     message: (activity, showIssue) => {

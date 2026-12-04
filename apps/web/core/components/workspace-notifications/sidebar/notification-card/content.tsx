@@ -77,6 +77,11 @@ export const BASE_NOTIFICATION_CONTENT_MAP: TNotificationContentMap = {
     value: renderFormattedDate(newValue),
     showConnector: false,
   }),
+  actual_end_date: ({ newValue }) => ({
+    action: newValue ? "set the actual end date to" : "cleared the actual end date",
+    value: newValue ? renderFormattedDate(newValue) : null,
+    showConnector: false,
+  }),
   target_date: ({ newValue }) => ({
     action: newValue !== "" ? "set due date" : "removed the due date",
     value: renderFormattedDate(newValue),

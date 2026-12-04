@@ -71,6 +71,8 @@ export type TBaseIssue = {
   start_date: string | null;
   target_date: string | null;
   completed_at: string | null;
+  /** fork: the day the work actually finished */
+  actual_end_date?: string | null;
   archived_at: string | null;
 
   created_by: string;

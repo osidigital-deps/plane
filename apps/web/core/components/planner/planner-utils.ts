@@ -9,7 +9,15 @@
  * Dates are handled as whole days (UTC day numbers) to avoid timezone drift on the bars.
  */
 
-export type TPlannerGroupKey = "lead" | "assignee" | "state" | "state_group" | "priority" | "type";
+export type TPlannerGroupKey =
+  | "lead"
+  | "assignee"
+  | "state"
+  | "state_group"
+  | "priority"
+  | "type"
+  | "parent"
+  | "module";
 
 export type TPlannerIssue = {
   id: string;
@@ -20,10 +28,13 @@ export type TPlannerIssue = {
   type_id: string | null;
   lead_id?: string | null;
   held_for_id?: string | null;
+  parent_id?: string | null;
+  module_ids?: string[] | null;
   assignee_ids: string[];
   start_date: string | null;
   target_date: string | null;
   completed_at: string | null;
+  actual_end_date?: string | null;
   sort_order: number;
 };
 
@@ -80,13 +91,43 @@ export const isWeekend = (day: number): boolean => {
 export const isOnHoldName = (name: string | undefined | null): boolean =>
   (name ?? "").trim().toLowerCase() === "on hold";
 
+/**
+ * The top-level work item ("epic") each work item belongs to: a parent maps to itself, its sub-items
+ * (at any depth) to it. Work items with no parent and no sub-items are left out.
+ */
+export const epicRoots = (issues: Pick<TPlannerIssue, "id" | "parent_id">[]): Map<string, string> => {
+  const parentOf = new Map(issues.map((issue) => [issue.id, issue.parent_id ?? null]));
+  const roots = new Map<string, string>();
+  for (const issue of issues) {
+    if (!issue.parent_id) continue;
+    let root = issue.id;
+    const seen = new Set<string>();
+    // climb while the parent is a work item of this project (and guard against cycles)
+    while (!seen.has(root)) {
+      seen.add(root);
+      const parent = parentOf.get(root);
+      if (!parent || !parentOf.has(parent)) break;
+      root = parent;
+    }
+    if (root === issue.id) continue; // the parent lives elsewhere; nothing to group under here
+    roots.set(issue.id, root);
+    roots.set(root, root);
+  }
+  return roots;
+};
+
 /** Values an issue contributes to a grouping; an issue with two assignees sits under both. */
 export const groupValues = (
   issue: TPlannerIssue,
   groupBy: TPlannerGroupKey,
-  states: Record<string, TPlannerStateInfo>
+  states: Record<string, TPlannerStateInfo>,
+  roots?: Map<string, string>
 ): string[] => {
   switch (groupBy) {
+    case "parent":
+      return [roots?.get(issue.id) ?? NONE_VALUE];
+    case "module":
+      return issue.module_ids?.length ? [...issue.module_ids] : [NONE_VALUE];
     case "lead":
       return [issue.lead_id || NONE_VALUE];
     case "assignee":
@@ -141,6 +182,8 @@ type TBuildOptions = {
   today: number;
   /** order of group values per grouping; values not listed go last, in first-seen order */
   orderOf?: (groupBy: TPlannerGroupKey, value: string) => number;
+  /** the epic each work item belongs to, for grouping by parent (see epicRoots) */
+  roots?: Map<string, string>;
 };
 
 /**
@@ -148,18 +191,21 @@ type TBuildOptions = {
  * followed by their issues. Collapsed groups keep their header and hide what is below it.
  */
 export const buildRows = (issues: TPlannerIssue[], options: TBuildOptions): TPlannerRow[] => {
-  const { levels, states, collapsed, today, orderOf } = options;
+  const { levels, states, collapsed, today, orderOf, roots } = options;
   const rows: TPlannerRow[] = [];
 
   const walk = (subset: TPlannerIssue[], depth: number, path: string) => {
     if (depth >= levels.length) {
-      for (const issue of subset) rows.push({ kind: "issue", key: `${path}/i:${issue.id}`, issue, depth });
+      // under a parent group, the parent itself comes first, then its sub-items
+      const epic = /\/parent:([^/]+)/.exec(path)?.[1];
+      const ordered = epic ? [...subset.filter((i) => i.id === epic), ...subset.filter((i) => i.id !== epic)] : subset;
+      for (const issue of ordered) rows.push({ kind: "issue", key: `${path}/i:${issue.id}`, issue, depth });
       return;
     }
     const groupBy = levels[depth];
     const buckets = new Map<string, TPlannerIssue[]>();
     for (const issue of subset) {
-      for (const value of groupValues(issue, groupBy, states)) {
+      for (const value of groupValues(issue, groupBy, states, roots)) {
         if (!buckets.has(value)) buckets.set(value, []);
         buckets.get(value)!.push(issue);
       }
@@ -237,3 +283,51 @@ export const workingDays = (start: number | null, end: number | null): number | 
   for (let day = start; day <= end; day++) if (!isWeekend(day)) count++;
   return count;
 };
+
+export const MIN_COLUMN_WIDTH = 48;
+export const MAX_COLUMN_WIDTH = 640;
+
+/** Keep a dragged column width within sensible bounds, in whole pixels. */
+export const clampColumnWidth = (width: number): number =>
+  Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, width)));
+
+/** Width of every column: the saved one if there is a valid one, else the default. */
+export const resolveColumnWidths = (
+  columns: readonly { key: string; width: number }[],
+  saved: Record<string, number> | undefined
+): Record<string, number> => {
+  const widths: Record<string, number> = {};
+  for (const column of columns) {
+    const value = saved?.[column.key];
+    widths[column.key] = typeof value === "number" && Number.isFinite(value) ? clampColumnWidth(value) : column.width;
+  }
+  return widths;
+};
+
+/**
+ * Which top-level group each row falls in (0, 1, 2, ... in display order), so the sheet can colour
+ * each one; -1 when nothing is grouped.
+ */
+export const topGroupBands = (rows: TPlannerRow[]): number[] => {
+  let band = -1;
+  return rows.map((row) => {
+    if (row.kind === "group" && row.depth === 0) band += 1;
+    return band;
+  });
+};
+
+/** Distinct, calm colours for the top-level groups; they repeat after the last one. */
+export const BAND_COLORS = [
+  "#3E63DD",
+  "#12A594",
+  "#E5484D",
+  "#F76B15",
+  "#8E4EC6",
+  "#0090FF",
+  "#D6409F",
+  "#978365",
+  "#30A46C",
+  "#6E56CF",
+] as const;
+
+export const bandColor = (band: number): string | null => (band < 0 ? null : BAND_COLORS[band % BAND_COLORS.length]);

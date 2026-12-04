@@ -28,6 +28,7 @@ class ViewIssueListSerializer(serializers.Serializer):
             "state_id": instance.state_id,
             "sort_order": instance.sort_order,
             "completed_at": instance.completed_at,
+            "actual_end_date": instance.actual_end_date,
             "estimate_point": instance.estimate_point_id,
             "priority": instance.priority,
             "start_date": instance.start_date,

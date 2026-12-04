@@ -102,6 +102,7 @@ class IssueExportSchema(ExportSchema):
     created_at = DateTimeField(source="created_at", label="Created At")
     updated_at = DateTimeField(source="updated_at", label="Updated At")
     completed_at = DateTimeField(source="completed_at", label="Completed At")
+    actual_end_date = DateField(source="actual_end_date", label="Actual End Date")
     archived_at = DateTimeField(source="archived_at", label="Archived At")
     module_name = ListField(label="Module Name")
     created_by = StringField(label="Created By")

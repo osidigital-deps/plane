@@ -33,6 +33,7 @@ import {
   IssueLeadActivity,
   IssueMovedActivity,
   IssueHeldForActivity,
+  IssueActualEndDateActivity,
 } from "./actions";
 
 type TIssueActivityItem = {
@@ -71,6 +72,8 @@ export const IssueActivityItem = observer(function IssueActivityItem(props: TIss
       return <IssueHeldForActivity {...componentDefaultProps} />;
     case "project":
       return <IssueMovedActivity {...componentDefaultProps} />;
+    case "actual_end_date":
+      return <IssueActualEndDateActivity {...componentDefaultProps} />;
     case "priority":
       return <IssuePriorityActivity {...componentDefaultProps} showIssue={false} />;
     case "estimate_points":

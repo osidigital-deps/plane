@@ -49,6 +49,8 @@ export type TIssueOrderByOptions =
   | "-issue_cycle__cycle__name"
   | "target_date"
   | "-target_date"
+  | "actual_end_date"
+  | "-actual_end_date"
   | "estimate_point__key"
   | "-estimate_point__key"
   | "start_date"
@@ -184,6 +186,7 @@ export interface IIssueDisplayProperties {
   cycle?: boolean;
   issue_type?: boolean;
   lead?: boolean;
+  actual_end_date?: boolean;
 }
 
 export type TIssueKanbanFilters = {

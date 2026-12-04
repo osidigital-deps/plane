@@ -224,6 +224,32 @@ export const PeekOverviewProperties = observer(function PeekOverviewProperties(p
           </div>
         </SidebarPropertyListItem>
 
+        <SidebarPropertyListItem icon={DueDatePropertyIcon} label={t("common.order_by.actual_end_date")}>
+          <div className="flex w-full items-center gap-2">
+            <DateDropdown
+              placeholder="Set when done"
+              value={issue.actual_end_date ?? null}
+              onChange={(val) =>
+                issueOperations.update(workspaceSlug, projectId, issueId, {
+                  actual_end_date: val ? renderFormattedPayloadDate(val) : null,
+                })
+              }
+              minDate={getDate(issue.start_date) ?? undefined}
+              disabled={disabled}
+              buttonVariant="transparent-with-text"
+              className="group w-full grow"
+              buttonContainerClassName="w-full text-left h-7.5"
+              buttonClassName={cn("text-body-xs-medium", {
+                "text-placeholder": !issue.actual_end_date,
+                "text-danger-primary":
+                  !!issue.actual_end_date && !!issue.target_date && issue.actual_end_date > issue.target_date,
+              })}
+              hideIcon
+              clearIconClassName="h-3 w-3 hidden group-hover:inline text-primary"
+            />
+          </div>
+        </SidebarPropertyListItem>
+
         {isEstimateEnabled && (
           <SidebarPropertyListItem icon={EstimatePropertyIcon} label={t("common.estimate")}>
             <EstimateDropdown

@@ -5,7 +5,8 @@
  */
 
 import { observer } from "mobx-react";
-import { CirclePause, Crown, FolderInput } from "lucide-react";
+import { CalendarCheck, CirclePause, Crown, FolderInput } from "lucide-react";
+import { renderFormattedDate } from "@plane/utils";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 // components
@@ -81,6 +82,33 @@ export const IssueMovedActivity = observer(function IssueMovedActivity(props: TP
       <>
         moved this work item from <span className="font-medium text-primary">{activity.old_value}</span> to{" "}
         <span className="font-medium text-primary">{activity.new_value}</span>.
+      </>
+    </IssueActivityBlockComponent>
+  );
+});
+
+export const IssueActualEndDateActivity = observer(function IssueActualEndDateActivity(props: TProps) {
+  const { activityId, ends } = props;
+  const {
+    activity: { getActivityById },
+  } = useIssueDetail();
+  const activity = getActivityById(activityId);
+  if (!activity) return <></>;
+  return (
+    <IssueActivityBlockComponent
+      icon={<CalendarCheck className="h-3.5 w-3.5 text-secondary" aria-hidden="true" />}
+      activityId={activityId}
+      ends={ends}
+    >
+      <>
+        {activity.new_value ? (
+          <>
+            set the actual end date to{" "}
+            <span className="font-medium text-primary">{renderFormattedDate(activity.new_value)}</span>.
+          </>
+        ) : (
+          <>cleared the actual end date.</>
+        )}
       </>
     </IssueActivityBlockComponent>
   );

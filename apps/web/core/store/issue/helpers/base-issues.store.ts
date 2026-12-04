@@ -45,6 +45,7 @@ import {
   getSubGroupIssueKeyActions,
 } from "./base-issues-utils";
 import type { IBaseIssueFilterStore } from "./issue-filter-helper.store";
+import { COMPLETION_CANCELLED, completionPrompt, isCompleting } from "../completion-prompt.store";
 
 export type TIssueDisplayFilterOptions = Exclude<TIssueGroupByOptions, null> | "target_date";
 
@@ -167,6 +168,8 @@ const ISSUE_ORDERBY_KEY: Record<TIssueOrderByOptions, keyof TIssue> = {
   "-issue_cycle__cycle__name": "cycle_id",
   target_date: "target_date",
   "-target_date": "target_date",
+  actual_end_date: "actual_end_date",
+  "-actual_end_date": "actual_end_date",
   estimate_point__key: "estimate_point",
   "-estimate_point__key": "estimate_point",
   start_date: "start_date",
@@ -567,6 +570,22 @@ export abstract class BaseIssuesStore implements IBaseIssuesStore {
   ) {
     // Store Before state of the issue
     const issueBeforeUpdate = clone(this.rootIssueStore.issues.getIssueById(issueId));
+    // moving into a done state: ask for the actual end date first (closing the dialog cancels the move)
+    if (shouldSync && data.state_id && issueBeforeUpdate && !("actual_end_date" in data)) {
+      const stateMap = this.rootIssueStore.rootStore.state.stateMap;
+      const target = stateMap?.[data.state_id];
+      if (isCompleting(stateMap?.[issueBeforeUpdate.state_id ?? ""]?.group, target?.group)) {
+        const answer = await completionPrompt.ask({
+          issueName: issueBeforeUpdate.name,
+          stateName: target?.name ?? "Done",
+          startDate: issueBeforeUpdate.start_date,
+          dueDate: issueBeforeUpdate.target_date,
+          current: issueBeforeUpdate.actual_end_date ?? null,
+        });
+        if (answer === COMPLETION_CANCELLED) return;
+        data = { ...data, actual_end_date: answer };
+      }
+    }
     try {
       // Update the Respective Stores
       this.rootIssueStore.issues.updateIssue(issueId, data);

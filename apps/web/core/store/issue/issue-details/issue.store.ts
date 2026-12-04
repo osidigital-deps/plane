@@ -166,6 +166,7 @@ export class IssueStore implements IIssueStore {
       start_date: issue?.start_date,
       target_date: issue?.target_date,
       completed_at: issue?.completed_at,
+      actual_end_date: issue?.actual_end_date,
       archived_at: issue?.archived_at,
       created_by: issue?.created_by,
       updated_by: issue?.updated_by,

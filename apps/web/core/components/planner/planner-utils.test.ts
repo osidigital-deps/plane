@@ -6,7 +6,20 @@
 
 import { describe, expect, it } from "vitest";
 import type { TPlannerIssue, TPlannerStateInfo } from "./planner-utils";
-import { barStatus, buildRows, fromDay, shiftDates, timelineRange, toDay, workingDays } from "./planner-utils";
+import {
+  bandColor,
+  barStatus,
+  buildRows,
+  clampColumnWidth,
+  epicRoots,
+  fromDay,
+  resolveColumnWidths,
+  shiftDates,
+  timelineRange,
+  toDay,
+  topGroupBands,
+  workingDays,
+} from "./planner-utils";
 
 const states: Record<string, TPlannerStateInfo> = {
   todo: { name: "Todo", group: "unstarted", color: "#999" },
@@ -152,5 +165,124 @@ describe("timeline and dragging", () => {
     expect(shiftDates(10, 15, -9, "end")).toEqual([10, 10]);
     expect(shiftDates(null, 15, 2, "move")).toEqual([null, 17]);
     expect(shiftDates(10, 15, 0, "move")).toEqual([10, 15]);
+  });
+});
+
+describe("column widths", () => {
+  const columns = [
+    { key: "name", width: 280 },
+    { key: "lead", width: 120 },
+  ];
+
+  it("clamps dragged widths", () => {
+    expect(clampColumnWidth(10)).toBe(48);
+    expect(clampColumnWidth(5000)).toBe(640);
+    expect(clampColumnWidth(201.6)).toBe(202);
+  });
+
+  it("uses saved widths and falls back to defaults", () => {
+    expect(resolveColumnWidths(columns, undefined)).toEqual({ name: 280, lead: 120 });
+    expect(resolveColumnWidths(columns, { name: 400, lead: Number.NaN })).toEqual({ name: 400, lead: 120 });
+    expect(resolveColumnWidths(columns, { name: 9999 })).toEqual({ name: 640, lead: 120 });
+  });
+});
+
+describe("epics (group by parent)", () => {
+  const campaign = issue({ id: "epic", name: "Campaign agent", sequence_id: 10 });
+  const copy = issue({
+    id: "copy",
+    parent_id: "epic",
+    assignee_ids: ["ann"],
+    start_date: "2026-12-01",
+    target_date: "2026-12-05",
+  });
+  const ads = issue({
+    id: "ads",
+    parent_id: "epic",
+    assignee_ids: ["bob"],
+    start_date: "2026-12-03",
+    target_date: "2026-12-12",
+  });
+  const step = issue({ id: "step", parent_id: "ads", assignee_ids: ["bob"], state_id: "done" });
+  const loner = issue({ id: "loner" });
+  const orphan = issue({ id: "orphan", parent_id: "elsewhere" });
+  const all = [copy, ads, loner, step, campaign, orphan];
+
+  it("maps every item in a tree to its top-level parent", () => {
+    const roots = epicRoots(all);
+    expect(Object.fromEntries(roots)).toEqual({ epic: "epic", copy: "epic", ads: "epic", step: "epic" });
+  });
+
+  it("groups the parent first, then its sub-items, with a rollup over all of them", () => {
+    const rows = buildRows(all, {
+      levels: ["parent"],
+      states,
+      collapsed: new Set(),
+      today: TODAY,
+      roots: epicRoots(all),
+      orderOf: () => 0,
+    });
+    const header = rows[0];
+    expect(header.kind === "group" && header.value).toBe("epic");
+    expect(header.kind === "group" && header.rollup).toMatchObject({
+      total: 4,
+      done: 1,
+      start: toDay("2026-12-01"),
+      end: toDay("2026-12-12"),
+    });
+    expect(rows.slice(1, 5).map((row) => row.kind === "issue" && row.issue.id)).toEqual([
+      "epic",
+      "copy",
+      "ads",
+      "step",
+    ]);
+    // items with no tree here sit under "None", last
+    expect(rows[5].kind === "group" && rows[5].value).toBe("None");
+  });
+
+  it("can nest people under each epic", () => {
+    const rows = buildRows(all, {
+      levels: ["parent", "assignee"],
+      states,
+      collapsed: new Set(),
+      today: TODAY,
+      roots: epicRoots(all),
+    });
+    const people = rows.filter((row) => row.kind === "group" && row.depth === 1 && row.key.includes("parent:epic"));
+    expect(people.map((row) => row.kind === "group" && row.value)).toEqual(["ann", "bob", "None"]);
+  });
+
+  it("groups by module, an item in two modules under both", () => {
+    const rows = buildRows([issue({ id: "a", module_ids: ["m1", "m2"] }), issue({ id: "b" })], {
+      levels: ["module"],
+      states,
+      collapsed: new Set(),
+      today: TODAY,
+    });
+    expect(rows.filter((row) => row.kind === "group").map((row) => row.kind === "group" && row.value)).toEqual([
+      "m1",
+      "m2",
+      "None",
+    ]);
+  });
+});
+
+describe("group colours", () => {
+  it("gives every row the band of its top-level group", () => {
+    const rows = buildRows([issue({ id: "a", lead_id: "x", assignee_ids: ["p"] }), issue({ id: "b", lead_id: "y" })], {
+      levels: ["lead", "assignee"],
+      states,
+      collapsed: new Set(),
+      today: TODAY,
+    });
+    expect(topGroupBands(rows)).toEqual([0, 0, 0, 1, 1, 1]);
+    expect(bandColor(0)).not.toBe(bandColor(1));
+    expect(bandColor(10)).toBe(bandColor(0));
+    expect(bandColor(-1)).toBeNull();
+  });
+
+  it("has no bands when nothing is grouped", () => {
+    const rows = buildRows([issue({ id: "a" })], { levels: [], states, collapsed: new Set(), today: TODAY });
+    expect(topGroupBands(rows)).toEqual([-1]);
   });
 });

@@ -61,6 +61,7 @@ import { ISSUE_GROUP_BY_OPTIONS } from "@plane/constants";
 import {
   SpreadsheetAssigneeColumn,
   SpreadsheetLeadColumn,
+  SpreadsheetActualEndDateColumn,
   SpreadsheetAttachmentColumn,
   SpreadsheetCreatedOnColumn,
   SpreadsheetDueDateColumn,
@@ -892,6 +893,7 @@ export const SPREADSHEET_COLUMNS: { [key in keyof IIssueDisplayProperties]: TSpr
   lead: SpreadsheetLeadColumn,
   created_on: SpreadsheetCreatedOnColumn,
   due_date: SpreadsheetDueDateColumn,
+  actual_end_date: SpreadsheetActualEndDateColumn,
   estimate: SpreadsheetEstimateColumn,
   labels: SpreadsheetLabelColumn,
   modules: SpreadsheetModuleColumn,

@@ -8,7 +8,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
-import { ChevronDown, ChevronRight, Crown, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Crown, Layers, Search } from "lucide-react";
 import { TOAST_TYPE, setToast } from "@plane/propel/toast";
 import type { TIssue } from "@plane/types";
 import { Avatar } from "@plane/ui";
@@ -21,23 +21,31 @@ import { IssueTypeIcon } from "@/components/issues/issue-type-icon";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
+import { useModule } from "@/hooks/store/use-module";
 import { useProject } from "@/hooks/store/use-project";
 import { useProjectState } from "@/hooks/store/use-project-state";
 import { useProjectIssueTypes } from "@/hooks/use-project-issue-types";
 // services
 import { IssueService } from "@/services/issue/issue.service";
+import { nextActualEndDate } from "@/store/issue/actual-end-date";
+import { COMPLETION_CANCELLED, completionPrompt, isCompleting } from "@/store/issue/completion-prompt.store";
 // local
 import type { TDragMode, TPlannerGroupKey, TPlannerGroupRow, TPlannerIssue, TPlannerStateInfo } from "./planner-utils";
 import {
   NONE_VALUE,
+  bandColor,
   barStatus,
   buildRows,
+  epicRoots,
+  clampColumnWidth,
   fromDay,
   isWeekend,
+  resolveColumnWidths,
   shiftDates,
   timelineRange,
   toDay,
   todayDay,
+  topGroupBands,
   workingDays,
 } from "./planner-utils";
 
@@ -55,11 +63,14 @@ const GROUP_OPTIONS: { key: TPlannerGroupKey; label: string }[] = [
   { key: "state_group", label: "State group" },
   { key: "priority", label: "Priority" },
   { key: "type", label: "Type" },
+  { key: "parent", label: "Parent (epic)" },
+  { key: "module", label: "Module" },
 ];
 
 const PRESETS: { label: string; levels: TPlannerGroupKey[] }[] = [
   { label: "Lead → Assignee", levels: ["lead", "assignee"] },
   { label: "Lead → State", levels: ["lead", "state"] },
+  { label: "Epic → Assignee", levels: ["parent", "assignee"] },
   { label: "Assignee", levels: ["assignee"] },
   { label: "State", levels: ["state"] },
   { label: "Flat", levels: [] },
@@ -85,11 +96,12 @@ const COLUMNS = [
   { key: "state", label: "State", width: 128 },
   { key: "start", label: "Start", width: 104 },
   { key: "due", label: "Due", width: 104 },
+  { key: "actual", label: "Actual end", width: 104 },
   { key: "days", label: "Days", width: 52 },
 ] as const;
-const GRID_WIDTH = COLUMNS.reduce((sum, column) => sum + column.width, 0);
+type TColumnKey = (typeof COLUMNS)[number]["key"];
 
-type TPrefs = { levels: TPlannerGroupKey[]; zoom: TZoom; hideDone: boolean };
+type TPrefs = { levels: TPlannerGroupKey[]; zoom: TZoom; hideDone: boolean; widths?: Record<string, number> };
 const DEFAULT_PREFS: TPrefs = { levels: ["lead", "assignee"], zoom: "week", hideDone: false };
 
 const prefsKey = (projectId: string) => `plane-planner-prefs-${projectId}`;
@@ -143,6 +155,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     project: { fetchProjectMembers, getProjectMemberIds },
   } = useMember();
   const { peekIssue, setPeekIssue } = useIssueDetail();
+  const { getModuleById, getProjectModuleIds, fetchModules } = useModule();
   const project = getProjectById(projectId);
   const { issueTypes } = useProjectIssueTypes(workspaceSlug, projectId, !!project?.is_issue_type_enabled);
   // state
@@ -164,7 +177,18 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   useEffect(() => {
     if (!getProjectStates(projectId)) void fetchProjectStates(workspaceSlug, projectId);
     if (!getProjectMemberIds(projectId, false)) void fetchProjectMembers(workspaceSlug, projectId);
-  }, [workspaceSlug, projectId, getProjectStates, fetchProjectStates, getProjectMemberIds, fetchProjectMembers]);
+    if (prefs.levels.includes("module") && !getProjectModuleIds(projectId)) void fetchModules(workspaceSlug, projectId);
+  }, [
+    workspaceSlug,
+    projectId,
+    getProjectStates,
+    fetchProjectStates,
+    getProjectMemberIds,
+    fetchProjectMembers,
+    prefs.levels,
+    getProjectModuleIds,
+    fetchModules,
+  ]);
 
   // refetch after the peek overview closes, since edits there go through the board's store
   const wasPeeking = useRef(false);
@@ -182,6 +206,43 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
       savePrefs(projectId, merged);
       return merged;
     });
+  };
+
+  // column widths: dragged live, saved with the other planner settings when the drag ends
+  const [liveWidths, setLiveWidths] = useState<Record<string, number> | null>(null);
+  const widths = useMemo(
+    () => liveWidths ?? resolveColumnWidths(COLUMNS, prefs.widths),
+    [liveWidths, prefs.widths]
+  ) as Record<TColumnKey, number>;
+  const gridWidth = COLUMNS.reduce((sum, column) => sum + widths[column.key], 0);
+
+  const startColumnResize = (key: TColumnKey, event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const base = { ...widths };
+    let latest: Record<string, number> = base;
+    const onMove = (moveEvent: PointerEvent) => {
+      latest = { ...base, [key]: clampColumnWidth(base[key] + moveEvent.clientX - startX) };
+      setLiveWidths(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setLiveWidths(null);
+      updatePrefs({ widths: latest });
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const resetColumnWidth = (key: TColumnKey) => {
+    const fallback = COLUMNS.find((column) => column.key === key)?.width;
+    if (fallback) updatePrefs({ widths: { ...widths, [key]: fallback } });
   };
 
   const projectStates = getProjectStates(projectId);
@@ -227,21 +288,29 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     return new Map(sorted.map((id, index) => [id, index]));
   }, [issues, memberName]);
 
+  // epics: every work item that has sub-items, keyed by id, and which epic each work item sits under
+  const issuesById = useMemo(() => new Map((issues ?? []).map((issue) => [issue.id, issue])), [issues]);
+  const roots = useMemo(() => epicRoots(issues ?? []), [issues]);
+
   const orderOf = useCallback(
     (groupBy: TPlannerGroupKey, value: string): number => {
       if (groupBy === "state") return states[value]?.sequence ?? 1e9;
+      if (groupBy === "parent") return issuesById.get(value)?.sequence_id ?? 1e9;
+      if (groupBy === "module") return getModuleById(value)?.sort_order ?? 1e9;
       if (groupBy === "state_group") return STATE_GROUP_ORDER.indexOf(value);
       if (groupBy === "priority") return PRIORITY_ORDER.indexOf(value);
       if (groupBy === "type") return issueTypes.findIndex((type) => type.id === value);
       return peopleRank.get(value) ?? 1e9;
     },
-    [states, issueTypes, peopleRank]
+    [states, issueTypes, peopleRank, issuesById, getModuleById]
   );
 
   const rows = useMemo(
-    () => buildRows(visibleIssues, { levels: prefs.levels, states, collapsed, today, orderOf }),
-    [visibleIssues, prefs.levels, states, collapsed, today, orderOf]
+    () => buildRows(visibleIssues, { levels: prefs.levels, states, collapsed, today, orderOf, roots }),
+    [visibleIssues, prefs.levels, states, collapsed, today, orderOf, roots]
   );
+  // each top-level group (e.g. each lead) gets its own colour down the left edge
+  const bands = useMemo(() => topGroupBands(rows), [rows]);
 
   const [rangeStart, rangeEnd] = useMemo(() => timelineRange(issues ?? [], today), [issues, today]);
   const totalDays = rangeEnd - rangeStart + 1;
@@ -260,10 +329,37 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     if (scrollRef.current) scrollRef.current.scrollLeft = Math.max(0, xOf(today) - 7 * pxPerDay);
   };
 
-  const patchIssue = async (issueId: string, data: Partial<TIssue>) => {
+  const patchIssue = async (issueId: string, changes: Partial<TIssue>) => {
+    let data = changes;
+    const current = issues?.find((item) => item.id === issueId);
+    // moving into a done state: ask for the actual end date first (closing the dialog cancels the move)
+    if (current && data.state_id && !("actual_end_date" in data)) {
+      const target = states[data.state_id];
+      if (isCompleting(current.state_id ? states[current.state_id]?.group : undefined, target?.group)) {
+        const answer = await completionPrompt.ask({
+          issueName: current.name,
+          stateName: target?.name ?? "Done",
+          startDate: current.start_date,
+          dueDate: current.target_date,
+          current: current.actual_end_date ?? null,
+        });
+        if (answer === COMPLETION_CANCELLED) return;
+        data = { ...data, actual_end_date: answer };
+      }
+    }
+    // reopening a done item clears its actual end date on the server; show that straight away
+    const local: Partial<TIssue> = { ...data };
+    if (current && data.state_id && !("actual_end_date" in data)) {
+      const next = nextActualEndDate(
+        current.state_id ? states[current.state_id]?.group : undefined,
+        states[data.state_id]?.group,
+        current.actual_end_date ?? null
+      );
+      if (next !== undefined) local.actual_end_date = next;
+    }
     const previous = issues;
     await mutate(
-      (current) => current?.map((issue) => (issue.id === issueId ? ({ ...issue, ...data } as TPlannerIssue) : issue)),
+      (list) => list?.map((issue) => (issue.id === issueId ? ({ ...issue, ...local } as TPlannerIssue) : issue)),
       { revalidate: false }
     );
     try {
@@ -348,6 +444,23 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
           {state?.name ?? "No state"}
         </span>
       );
+    }
+    if (groupBy === "parent") {
+      if (value === NONE_VALUE) return <span className="text-tertiary">Not part of an epic</span>;
+      const epic = issuesById.get(value);
+      return (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Layers className="size-3.5 flex-shrink-0 text-secondary" />
+          <span className="text-tertiary">
+            {project?.identifier}-{epic?.sequence_id}
+          </span>
+          <span className="truncate">{epic?.name ?? "Epic"}</span>
+        </span>
+      );
+    }
+    if (groupBy === "module") {
+      if (value === NONE_VALUE) return <span className="text-tertiary">No module</span>;
+      return <span className="truncate">{getModuleById(value)?.name ?? "Module"}</span>;
     }
     if (groupBy === "type") {
       const issueType = issueTypes.find((type) => type.id === value);
@@ -538,20 +651,30 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
       >
         {isLoading && !issues && <p className="p-4 text-body-sm-regular text-tertiary">Loading work items...</p>}
         {issues && (
-          <div style={{ width: GRID_WIDTH + timelineWidth }} className="relative">
+          <div style={{ width: gridWidth + timelineWidth }} className="relative">
             {/* header */}
             <div className="sticky top-0 z-20 flex bg-surface-1" style={{ height: HEADER_HEIGHT }}>
               <div
                 className="sticky left-0 z-30 flex items-end border-r border-b border-subtle bg-surface-1"
-                style={{ width: GRID_WIDTH }}
+                style={{ width: gridWidth }}
               >
                 {COLUMNS.map((column) => (
                   <div
                     key={column.key}
-                    className="truncate px-2 pb-1.5 text-caption-sm-medium text-tertiary"
-                    style={{ width: column.width }}
+                    className="relative flex-shrink-0 truncate px-2 pb-1.5 text-caption-sm-medium text-tertiary"
+                    style={{ width: widths[column.key] }}
                   >
                     {column.label}
+                    {/* drag to resize, double-click to reset */}
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={`Resize ${column.label} column`}
+                      title="Drag to resize, double-click to reset"
+                      onPointerDown={(event) => startColumnResize(column.key, event)}
+                      onDoubleClick={() => resetColumnWidth(column.key)}
+                      className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize hover:bg-accent-primary/40"
+                    />
                   </div>
                 ))}
               </div>
@@ -582,7 +705,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
             {/* body background: weekends + today line */}
             <div
               className="pointer-events-none absolute"
-              style={{ left: GRID_WIDTH, top: HEADER_HEIGHT, width: timelineWidth, height: rows.length * ROW_HEIGHT }}
+              style={{ left: gridWidth, top: HEADER_HEIGHT, width: timelineWidth, height: rows.length * ROW_HEIGHT }}
             >
               {prefs.zoom === "day" &&
                 Array.from({ length: totalDays }, (_, i) => rangeStart + i)
@@ -605,15 +728,27 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
               <p className="sticky left-0 p-4 text-body-sm-regular text-tertiary">No work items match.</p>
             )}
 
-            {rows.map((row) => {
+            {rows.map((row, rowIndex) => {
+              const band = bandColor(bands[rowIndex]);
+              // a coloured edge on every row of a top-level group, and a tint on its header
+              const edge = band ? `inset 4px 0 0 ${band}` : undefined;
+              const tint = band ? `linear-gradient(${band}1f, ${band}1f)` : undefined;
               if (row.kind === "group") {
                 const { rollup } = row;
                 const progress = rollup.total ? Math.round((rollup.done / rollup.total) * 100) : 0;
+                const isTop = row.depth === 0;
                 return (
                   <div key={row.key} className="flex" style={{ height: ROW_HEIGHT }}>
                     <div
-                      className="sticky left-0 z-10 flex items-center gap-2 border-r border-b border-subtle bg-layer-1 pr-2 text-body-xs-medium text-primary"
-                      style={{ width: GRID_WIDTH, paddingLeft: 8 + row.depth * 16 }}
+                      className={`sticky left-0 z-10 flex items-center gap-2 border-r border-b border-subtle bg-layer-1 pr-2 text-primary ${
+                        isTop ? "text-body-xs-semibold" : "text-body-xs-medium"
+                      }`}
+                      style={{
+                        width: gridWidth,
+                        paddingLeft: 8 + row.depth * 16,
+                        boxShadow: edge,
+                        backgroundImage: isTop ? tint : undefined,
+                      }}
                     >
                       <button
                         type="button"
@@ -634,17 +769,25 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                         <span title="Done">{progress}%</span>
                       </span>
                     </div>
-                    <div className="relative border-b border-subtle bg-layer-1/50" style={{ width: timelineWidth }}>
+                    <div
+                      className="relative border-b border-subtle bg-layer-1/50"
+                      style={{ width: timelineWidth, backgroundImage: isTop ? tint : undefined }}
+                    >
                       {rollup.start !== null && rollup.end !== null && (
                         <div
-                          className="absolute top-3 h-2.5 overflow-hidden rounded-full bg-layer-3"
+                          className={`absolute overflow-hidden rounded-full bg-layer-3 ${
+                            row.groupBy === "parent" && row.value !== NONE_VALUE ? "top-2.5 h-4" : "top-3 h-2.5"
+                          }`}
                           style={{
                             left: xOf(rollup.start),
                             width: Math.max(pxPerDay, (rollup.end - rollup.start + 1) * pxPerDay),
                           }}
                           title={`${fromDay(rollup.start)} → ${fromDay(rollup.end)} · ${progress}% done`}
                         >
-                          <div className="h-full bg-success-primary/70" style={{ width: `${progress}%` }} />
+                          <div
+                            className="h-full"
+                            style={{ width: `${progress}%`, backgroundColor: band ?? "#46A758", opacity: 0.75 }}
+                          />
                         </div>
                       )}
                     </div>
@@ -661,17 +804,19 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
               const style = BAR_STYLE[status];
               const isOpen = status !== "done" && status !== "cancelled";
               const days = workingDays(start, end);
+              const actualEnd = toDay(issue.actual_end_date);
+              const finishedLate = actualEnd !== null && end !== null && actualEnd > end;
 
               return (
                 <div key={row.key} className="group flex" style={{ height: ROW_HEIGHT }}>
                   {/* sheet cells */}
                   <div
                     className="sticky left-0 z-10 flex items-center border-r border-b border-subtle bg-surface-1 group-hover:bg-layer-1"
-                    style={{ width: GRID_WIDTH }}
+                    style={{ width: gridWidth, boxShadow: edge }}
                   >
                     <div
                       className="flex min-w-0 items-center gap-1.5 px-2"
-                      style={{ width: COLUMNS[0].width, paddingLeft: 8 + row.depth * 16 }}
+                      style={{ width: widths.name, paddingLeft: 8 + row.depth * 16 }}
                     >
                       <span className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: style.fill }} />
                       <button
@@ -686,7 +831,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                         {issue.name}
                       </button>
                     </div>
-                    <div style={{ width: COLUMNS[1].width }} className="px-1">
+                    <div style={{ width: widths.lead }} className="px-1">
                       <MemberDropdown
                         value={issue.lead_id ?? null}
                         onChange={(value) => void patchIssue(issue.id, { lead_id: value })}
@@ -700,7 +845,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                         renderByDefault={false}
                       />
                     </div>
-                    <div style={{ width: COLUMNS[2].width }} className="px-1">
+                    <div style={{ width: widths.assignees }} className="px-1">
                       <MemberDropdown
                         value={issue.assignee_ids ?? []}
                         onChange={(value) => void patchIssue(issue.id, { assignee_ids: value })}
@@ -715,7 +860,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                         renderByDefault={false}
                       />
                     </div>
-                    <div style={{ width: COLUMNS[3].width }} className="px-1">
+                    <div style={{ width: widths.state }} className="px-1">
                       <StateDropdown
                         value={issue.state_id ?? undefined}
                         onChange={(value) => void patchIssue(issue.id, { state_id: value })}
@@ -726,7 +871,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                         renderByDefault={false}
                       />
                     </div>
-                    <div style={{ width: COLUMNS[4].width }} className="px-1">
+                    <div style={{ width: widths.start }} className="px-1">
                       <DateDropdown
                         value={start === null ? null : fromDay(start)}
                         onChange={(value) =>
@@ -740,7 +885,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                         renderByDefault={false}
                       />
                     </div>
-                    <div style={{ width: COLUMNS[5].width }} className="px-1">
+                    <div style={{ width: widths.due }} className="px-1">
                       <DateDropdown
                         value={end === null ? null : fromDay(end)}
                         onChange={(value) =>
@@ -754,8 +899,24 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                         renderByDefault={false}
                       />
                     </div>
+                    <div style={{ width: widths.actual }} className="px-1">
+                      <DateDropdown
+                        value={issue.actual_end_date ?? null}
+                        onChange={(value) =>
+                          void patchIssue(issue.id, {
+                            actual_end_date: value ? fromDay(toDay(localIso(value))!) : null,
+                          })
+                        }
+                        minDate={start !== null ? new Date(`${fromDay(start)}T00:00:00`) : undefined}
+                        placeholder="—"
+                        buttonVariant="transparent-with-text"
+                        buttonClassName={`text-caption-sm-regular ${finishedLate ? "text-danger-primary" : ""}`}
+                        buttonContainerClassName="w-full text-left"
+                        renderByDefault={false}
+                      />
+                    </div>
                     <div
-                      style={{ width: COLUMNS[6].width }}
+                      style={{ width: widths.days }}
                       className="px-2 text-right text-caption-sm-regular text-tertiary"
                       title="Working days"
                     >
@@ -774,6 +935,17 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                       void patchIssue(issue.id, { start_date: fromDay(day), target_date: fromDay(day) });
                     }}
                   >
+                    {/* when the work actually finished: a flag, red when it was after the due date */}
+                    {actualEnd !== null && (
+                      <div
+                        className="pointer-events-none absolute top-1 h-7 w-0.5 rounded-full"
+                        style={{
+                          left: xOf(actualEnd) + pxPerDay / 2 - 1,
+                          backgroundColor: finishedLate ? "#E5484D" : "#46A758",
+                        }}
+                        title={`Finished ${fromDay(actualEnd)}`}
+                      />
+                    )}
                     {barStart !== null && barEnd !== null && (
                       <>
                         {/* late tail: from the due date to today */}

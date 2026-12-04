@@ -164,6 +164,7 @@ export const ISSUE_DISPLAY_PROPERTIES_KEYS: (keyof IIssueDisplayProperties)[] = 
   "cycle",
   "issue_type",
   "lead",
+  "actual_end_date",
 ];
 
 export const SUB_ISSUES_DISPLAY_PROPERTIES_KEYS: (keyof IIssueDisplayProperties)[] = [
@@ -196,6 +197,7 @@ export const ISSUE_DISPLAY_PROPERTIES: {
     key: "due_date",
     titleTranslationKey: "common.order_by.due_date",
   },
+  { key: "actual_end_date", titleTranslationKey: "common.order_by.actual_end_date" },
   { key: "labels", titleTranslationKey: "common.labels" },
   {
     key: "priority",
@@ -229,6 +231,7 @@ export const SPREADSHEET_PROPERTY_LIST: (keyof IIssueDisplayProperties)[] = [
   "cycle",
   "start_date",
   "due_date",
+  "actual_end_date",
   "estimate",
   "created_on",
   "updated_on",
@@ -276,6 +279,14 @@ export const SPREADSHEET_PROPERTY_DETAILS: {
     ascendingOrderKey: "-target_date",
     ascendingOrderTitle: "New",
     descendingOrderKey: "target_date",
+    descendingOrderTitle: "Old",
+    icon: "DueDatePropertyIcon",
+  },
+  actual_end_date: {
+    i18n_title: "common.order_by.actual_end_date",
+    ascendingOrderKey: "-actual_end_date",
+    ascendingOrderTitle: "New",
+    descendingOrderKey: "actual_end_date",
     descendingOrderTitle: "Old",
     icon: "DueDatePropertyIcon",
   },

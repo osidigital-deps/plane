@@ -144,6 +144,7 @@ class SubIssuesEndpoint(BaseAPIView):
                 "state_id",
                 "sort_order",
                 "completed_at",
+                "actual_end_date",
                 "estimate_point",
                 "priority",
                 "start_date",

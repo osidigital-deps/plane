@@ -5,6 +5,8 @@
 # Python import
 from uuid import uuid4
 
+import pytz
+
 # Django imports
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
@@ -157,6 +159,8 @@ class Issue(ChangeTrackerMixin, ProjectBaseModel):
     labels = models.ManyToManyField("db.Label", blank=True, related_name="labels", through="IssueLabel")
     sort_order = models.FloatField(default=65535)
     completed_at = models.DateTimeField(null=True)
+    # fork: the day the work actually finished; filled in when the item is completed, editable afterwards
+    actual_end_date = models.DateField(null=True, blank=True)
     archived_at = models.DateField(null=True)
     is_draft = models.BooleanField(default=False)
     external_source = models.CharField(max_length=255, null=True, blank=True)
@@ -253,6 +257,14 @@ class Issue(ChangeTrackerMixin, ProjectBaseModel):
         except ImportError as e:
             log_exception(e)
 
+    def _project_today(self):
+        """Today's date where the project works, so late-night completions land on the right day."""
+        try:
+            zone = pytz.timezone(self.project.timezone or "UTC")
+        except (pytz.UnknownTimeZoneError, AttributeError):
+            zone = pytz.UTC
+        return timezone.now().astimezone(zone).date()
+
     def _sync_completed_at(self, kwargs):
         """Update completed_at when state changes. Returns kwargs."""
         if not self.state:
@@ -260,14 +272,21 @@ class Issue(ChangeTrackerMixin, ProjectBaseModel):
         if not self._state.adding and not self.has_changed("state_id"):
             return kwargs
 
+        was_completed = self.completed_at is not None
         if self.state.group == StateGroup.COMPLETED.value:
             self.completed_at = timezone.now()
+            # keep a date someone already entered; otherwise it finished today
+            if self.actual_end_date is None:
+                self.actual_end_date = self._project_today()
         else:
             self.completed_at = None
+            # reopened: the old finish date no longer holds
+            if was_completed:
+                self.actual_end_date = None
 
         update_fields = kwargs.get("update_fields")
         if update_fields is not None:
-            kwargs["update_fields"] = list(set(update_fields) | {"completed_at"})
+            kwargs["update_fields"] = list(set(update_fields) | {"completed_at", "actual_end_date"})
         return kwargs
 
 

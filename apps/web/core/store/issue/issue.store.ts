@@ -11,6 +11,7 @@ import { computedFn } from "mobx-utils";
 import type { TIssue } from "@plane/types";
 // helpers
 import { getCurrentDateTimeInISO } from "@plane/utils";
+import { nextActualEndDate } from "./actual-end-date";
 import { rootStore } from "@/lib/store-context";
 // services
 import { IssueService } from "@/services/issue";
@@ -107,6 +108,16 @@ export class IssueStore implements IIssueStore {
    */
   updateIssue = (issueId: string, issue: Partial<TIssue>) => {
     if (!issue || !issueId || !this.issuesMap[issueId]) return;
+    // the server fills in / clears the actual end date when the state changes; mirror it so it shows at once
+    if (issue.state_id && issue.state_id !== this.issuesMap[issueId].state_id && !("actual_end_date" in issue)) {
+      const states = rootStore.state.stateMap;
+      const next = nextActualEndDate(
+        states?.[this.issuesMap[issueId].state_id ?? ""]?.group,
+        states?.[issue.state_id]?.group,
+        this.issuesMap[issueId].actual_end_date ?? null
+      );
+      if (next !== undefined) issue = { ...issue, actual_end_date: next };
+    }
     runInAction(() => {
       set(this.issuesMap, [issueId, "updated_at"], getCurrentDateTimeInISO());
       Object.keys(issue).forEach((key) => {

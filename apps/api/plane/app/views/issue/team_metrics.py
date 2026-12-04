@@ -26,7 +26,7 @@ work items that changed state before this feature existed.
 import json
 import math
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone as dt_timezone
 
 # Django imports
 from django.core.serializers.json import DjangoJSONEncoder
@@ -169,6 +169,7 @@ class TeamMetricsEndpoint(BaseAPIView):
                 "project__identifier",
                 "created_at",
                 "completed_at",
+                "actual_end_date",
                 "target_date",
                 "state_id",
                 "lead_id",
@@ -315,7 +316,11 @@ class TeamMetricsEndpoint(BaseAPIView):
 
             target = issue["target_date"]
             if target is not None and since_date <= target <= today:
-                verdict, days_late = classify_due(target, finished_at, now, holds, group == "cancelled")
+                # judge on-time against the recorded actual end date when there is one
+                ended = finished_at
+                if finished_at and issue["actual_end_date"]:
+                    ended = datetime.combine(issue["actual_end_date"], time(23, 59, 59), tzinfo=dt_timezone.utc)
+                verdict, days_late = classify_due(target, ended, now, holds, group == "cancelled")
                 if verdict:
                     add("due")
                     add(verdict)
