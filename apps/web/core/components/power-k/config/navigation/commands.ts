@@ -4,7 +4,19 @@
  * See the LICENSE file for details.
  */
 
-import { BarChart2, Briefcase, FileText, Home, Inbox, Layers, PenSquare, Settings } from "lucide-react";
+import {
+  Activity,
+  BarChart2,
+  Briefcase,
+  ChartGantt,
+  FileText,
+  Home,
+  Inbox,
+  Layers,
+  PenSquare,
+  Settings,
+  UsersRound,
+} from "lucide-react";
 // plane imports
 import { EUserPermissionsLevel } from "@plane/constants";
 import { ArchiveIcon, UserActivityIcon, LayersIcon, ContrastIcon, DiceIcon, Intake } from "@plane/propel/icons";
@@ -43,6 +55,9 @@ export type TPowerKNavigationCommandKeys =
   | "nav_project_views"
   | "nav_project_pages"
   | "nav_project_intake"
+  | "nav_project_planner"
+  | "nav_project_team_pulse"
+  | "nav_project_dora"
   | "nav_project_archives"
   | "open_project_setting"
   | "nav_project_settings";
@@ -460,6 +475,60 @@ export const usePowerKNavigationCommandsRecord = (): Record<TPowerKNavigationCom
         ]),
       isEnabled: (ctx) => baseProjectConditions(ctx) && !!getContextProject(ctx)?.inbox_view,
       isVisible: (ctx) => baseProjectConditions(ctx) && !!getContextProject(ctx)?.inbox_view,
+      closeOnSelect: true,
+    },
+    nav_project_planner: {
+      id: "nav_project_planner",
+      type: "action",
+      group: "navigation",
+      i18n_title: "power_k.navigation_actions.nav_project_planner",
+      icon: ChartGantt,
+      keySequence: "gl",
+      action: (ctx) =>
+        handlePowerKNavigate(ctx, [
+          ctx.params.workspaceSlug?.toString(),
+          "projects",
+          ctx.params.projectId?.toString(),
+          "planner",
+        ]),
+      isEnabled: (ctx) => baseProjectConditions(ctx),
+      isVisible: (ctx) => baseProjectConditions(ctx),
+      closeOnSelect: true,
+    },
+    nav_project_team_pulse: {
+      id: "nav_project_team_pulse",
+      type: "action",
+      group: "navigation",
+      i18n_title: "power_k.navigation_actions.nav_project_team_pulse",
+      icon: UsersRound,
+      keySequence: "gt",
+      action: (ctx) =>
+        handlePowerKNavigate(ctx, [
+          ctx.params.workspaceSlug?.toString(),
+          "projects",
+          ctx.params.projectId?.toString(),
+          "team",
+        ]),
+      isEnabled: (ctx) => baseProjectConditions(ctx),
+      isVisible: (ctx) => baseProjectConditions(ctx),
+      closeOnSelect: true,
+    },
+    nav_project_dora: {
+      id: "nav_project_dora",
+      type: "action",
+      group: "navigation",
+      i18n_title: "power_k.navigation_actions.nav_project_dora",
+      icon: Activity,
+      keySequence: "go",
+      action: (ctx) =>
+        handlePowerKNavigate(ctx, [
+          ctx.params.workspaceSlug?.toString(),
+          "projects",
+          ctx.params.projectId?.toString(),
+          "dora",
+        ]),
+      isEnabled: (ctx) => baseProjectConditions(ctx) && !!getContextProject(ctx)?.is_issue_type_enabled,
+      isVisible: (ctx) => baseProjectConditions(ctx) && !!getContextProject(ctx)?.is_issue_type_enabled,
       closeOnSelect: true,
     },
     nav_project_archives: {

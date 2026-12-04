@@ -94,7 +94,7 @@ export const WorkItemDetailQuickActions = observer(function WorkItemDetailQuickA
       name: `${issue.name} (copy)`,
       sourceIssueId: issue.id,
     },
-    ["id"]
+    ["id", "held_for_id"]
   );
 
   const customEditAction = () => {

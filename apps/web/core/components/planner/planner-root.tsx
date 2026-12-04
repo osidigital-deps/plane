@@ -692,6 +692,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                         onChange={(value) => void patchIssue(issue.id, { lead_id: value })}
                         projectId={projectId}
                         multiple={false}
+                        showUserDetails
                         placeholder="Lead"
                         buttonVariant="transparent-with-text"
                         buttonClassName="text-caption-sm-regular"

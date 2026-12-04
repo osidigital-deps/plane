@@ -31,6 +31,7 @@ export const SpreadsheetLeadColumn = observer(function SpreadsheetLeadColumn(pro
         projectId={issue?.project_id ?? undefined}
         disabled={disabled}
         multiple={false}
+        showUserDetails
         placeholder="Lead"
         buttonVariant="transparent-with-text"
         buttonClassName="text-left rounded-none group-[.selected-issue-row]:bg-accent-primary/5 group-[.selected-issue-row]:hover:bg-accent-primary/10 px-page-x"

@@ -101,6 +101,7 @@ export const DRAG_ALLOWED_GROUPS: TIssueGroupByOptions[] = [
   "labels",
   "module",
   "cycle",
+  "lead",
 ];
 
 export type TCreateModalStoreTypes =

@@ -11,7 +11,9 @@ import { useParams } from "next/navigation";
 // icons
 import {
   TagIcon,
+  CirclePause,
   CopyPlus,
+  Crown,
   Calendar,
   Link2Icon,
   Users2Icon,
@@ -184,6 +186,42 @@ const activityDetails: {
         );
     },
     icon: <Users2Icon size={12} className="text-secondary" aria-hidden="true" />,
+  },
+  lead: {
+    message: (activity, showIssue) => {
+      const target = showIssue ? (
+        <>
+          {" "}
+          on <IssueLink activity={activity} />
+        </>
+      ) : null;
+      if (!activity.new_value)
+        return (
+          <>
+            removed the lead <UserLink activity={activity} />
+            {target}
+          </>
+        );
+      return (
+        <>
+          set the lead to <UserLink activity={activity} />
+          {target}
+        </>
+      );
+    },
+    icon: <Crown size={12} className="text-secondary" aria-hidden="true" />,
+  },
+  held_for: {
+    message: (activity, showIssue) => {
+      const target = showIssue ? <IssueLink activity={activity} /> : "this work item";
+      if (!activity.new_value) return <>cleared what {target} was on hold for</>;
+      return (
+        <>
+          put {target} on hold for <span className="font-medium text-primary">{activity.new_value}</span>
+        </>
+      );
+    },
+    icon: <CirclePause size={12} className="text-secondary" aria-hidden="true" />,
   },
   archived_at: {
     message: (activity) => {

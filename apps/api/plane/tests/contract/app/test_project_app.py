@@ -250,6 +250,8 @@ class TestProjectAPIGet(TestProjectBase):
         assert len(data) == 1
         assert data[0]["name"] == "Test Project"
         assert data[0]["identifier"] == "TP"
+        # The sidebar decides whether to show the DORA link from this list.
+        assert data[0]["is_issue_type_enabled"] is False
 
     @pytest.mark.django_db
     def test_list_projects_authenticated_guest(self, session_client, workspace):

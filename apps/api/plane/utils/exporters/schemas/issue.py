@@ -110,6 +110,7 @@ class IssueExportSchema(ExportSchema):
     estimate = StringField(label="Estimate")
     link = ListField(label="Link")
     assignees = ListField(label="Assignees")
+    lead = StringField(label="Lead")
     subscribers_count = NumberField(label="Subscribers Count")
     attachment_count = NumberField(label="Attachment Count")
     attachment_links = ListField(label="Attachment Links")
@@ -117,6 +118,7 @@ class IssueExportSchema(ExportSchema):
     cycle_start_date = DateField(label="Cycle Start Date")
     cycle_end_date = DateField(label="Cycle End Date")
     parent = StringField(label="Parent")
+    held_for = StringField(label="On Hold For")
     relations = JSONField(label="Relations")
 
     def prepare_id(self, i):
@@ -188,6 +190,16 @@ class IssueExportSchema(ExportSchema):
         if not i.parent:
             return ""
         return f"{i.parent.project.identifier}-{i.parent.sequence_id}"
+
+    def prepare_lead(self, i):
+        if not i.lead:
+            return ""
+        return f"{i.lead.first_name} {i.lead.last_name}".strip()
+
+    def prepare_held_for(self, i):
+        if not i.held_for:
+            return ""
+        return f"{i.held_for.project.identifier}-{i.held_for.sequence_id}"
 
     def prepare_relations(self, i):
         # Should show reverse relation as well

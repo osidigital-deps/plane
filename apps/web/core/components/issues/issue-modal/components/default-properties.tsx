@@ -143,29 +143,33 @@ export const IssueDefaultProperties = observer(function IssueDefaultProperties(p
           </div>
         )}
       />
-      <Controller
-        control={control}
-        name="lead_id"
-        render={({ field: { value, onChange } }) => (
-          <div className="h-7">
-            <MemberDropdown
-              projectId={projectId ?? undefined}
-              value={value ?? null}
-              onChange={(leadId) => {
-                onChange(leadId);
-                handleFormChange();
-              }}
-              buttonVariant={value ? "transparent-with-text" : "border-with-text"}
-              placeholder="Lead"
-              multiple={false}
-              icon={Crown}
-              tooltipContent="Lead"
-              showTooltip
-              tabIndex={getIndex("assignee_ids")}
-            />
-          </div>
-        )}
-      />
+      {/* Drafts have no lead column, so a lead picked here would be silently dropped. */}
+      {!isDraft && (
+        <Controller
+          control={control}
+          name="lead_id"
+          render={({ field: { value, onChange } }) => (
+            <div className="h-7">
+              <MemberDropdown
+                projectId={projectId ?? undefined}
+                value={value ?? null}
+                onChange={(leadId) => {
+                  onChange(leadId);
+                  handleFormChange();
+                }}
+                buttonVariant={value ? "transparent-with-text" : "border-with-text"}
+                placeholder="Lead"
+                multiple={false}
+                showUserDetails
+                icon={Crown}
+                tooltipContent="Lead"
+                showTooltip
+                tabIndex={getIndex("lead_id")}
+              />
+            </div>
+          )}
+        />
+      )}
       <Controller
         control={control}
         name="label_ids"

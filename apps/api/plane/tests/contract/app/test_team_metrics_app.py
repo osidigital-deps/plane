@@ -232,3 +232,83 @@ class TestTeamMetrics:
 
         only_teammate = _metrics(session_client, workspace.slug, project.id, days=30, lead_id=teammate.id)
         assert only_teammate["totals"]["incoming"] == 1
+
+
+@pytest.mark.contract
+class TestLeadEverywhere:
+    """Places beyond the project board that must carry the lead too."""
+
+    @pytest.mark.django_db
+    def test_setting_a_lead_subscribes_them(self, workspace, project, states, teammate, create_user):
+        from plane.bgtasks.issue_activities_task import track_lead
+        from plane.db.models import IssueSubscriber
+
+        issue = Issue.objects.create(name="a", project=project, workspace=workspace, state=states["todo"])
+        activities = []
+        track_lead(
+            {"lead_id": str(teammate.id)},
+            {"lead_id": None},
+            issue.id,
+            project.id,
+            workspace.id,
+            create_user.id,
+            activities,
+            None,
+        )
+        assert IssueSubscriber.objects.filter(issue=issue, subscriber=teammate).count() == 1
+        assert activities and activities[0].field == "lead"
+        # setting the same lead again does not duplicate the subscription
+        track_lead(
+            {"lead_id": str(teammate.id)},
+            {"lead_id": None},
+            issue.id,
+            project.id,
+            workspace.id,
+            create_user.id,
+            [],
+            None,
+        )
+        assert IssueSubscriber.objects.filter(issue=issue, subscriber=teammate).count() == 1
+
+    @pytest.mark.django_db
+    def test_workspace_views_return_lead(self, session_client, workspace, project, states, teammate):
+        held = Issue.objects.create(name="urgent", project=project, workspace=workspace, state=states["doing"])
+        Issue.objects.create(
+            name="a", project=project, workspace=workspace, state=states["todo"], lead=teammate, held_for=held
+        )
+        body = session_client.get(f"/api/workspaces/{workspace.slug}/issues/").json()
+        rows = {row["name"]: row for row in body["results"]}
+        assert str(rows["a"]["lead_id"]) == str(teammate.id)
+        assert str(rows["a"]["held_for_id"]) == str(held.id)
+        assert "type_id" in rows["a"]
+
+    @pytest.mark.django_db
+    def test_public_api_checks_lead_and_held_for(self, api_key_client, workspace, project, states, teammate):
+        outsider = User.objects.create_user(email="api-out@example.com", username="api-out")
+        issue = Issue.objects.create(name="a", project=project, workspace=workspace, state=states["todo"])
+        url = f"/api/v1/workspaces/{workspace.slug}/projects/{project.id}/issues/{issue.id}/"
+
+        assert api_key_client.patch(url, {"lead": str(outsider.id)}, format="json").status_code == 400
+        assert api_key_client.patch(url, {"held_for": str(issue.id)}, format="json").status_code == 400
+
+        response = api_key_client.patch(url, {"lead": str(teammate.id)}, format="json")
+        assert response.status_code == 200, response.content
+        issue.refresh_from_db()
+        assert issue.lead_id == teammate.id
+
+    @pytest.mark.django_db
+    def test_export_has_lead_and_held_for_columns(self, workspace, project, states, teammate):
+        from plane.utils.exporters.schemas.issue import IssueExportSchema
+
+        teammate.first_name, teammate.last_name = "Dee", "Vee"
+        teammate.save()
+        held = Issue.objects.create(name="urgent", project=project, workspace=workspace, state=states["doing"])
+        issue = Issue.objects.create(
+            name="a", project=project, workspace=workspace, state=states["todo"], lead=teammate, held_for=held
+        )
+        schema = IssueExportSchema()
+        assert schema.prepare_lead(issue) == "Dee Vee"
+        assert schema.prepare_held_for(issue) == f"LED-{held.sequence_id}"
+        blank = Issue.objects.create(name="b", project=project, workspace=workspace, state=states["todo"])
+        assert schema.prepare_lead(blank) == ""
+        assert schema.prepare_held_for(blank) == ""

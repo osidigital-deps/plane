@@ -178,6 +178,21 @@ def track_lead(
         return
     old_lead = User.objects.filter(pk=current_lead_id).first() if current_lead_id else None
     new_lead = User.objects.filter(pk=requested_lead_id).first() if requested_lead_id else None
+    # The lead follows the work item like an assignee does, so they get its notifications.
+    if new_lead:
+        IssueSubscriber.objects.bulk_create(
+            [
+                IssueSubscriber(
+                    subscriber_id=new_lead.id,
+                    issue_id=issue_id,
+                    workspace_id=workspace_id,
+                    project_id=project_id,
+                    created_by_id=new_lead.id,
+                    updated_by_id=new_lead.id,
+                )
+            ],
+            ignore_conflicts=True,
+        )
     issue_activities.append(
         IssueActivity(
             issue_id=issue_id,
@@ -660,6 +675,17 @@ def create_issue_activity(
         track_assignees(
             requested_data,
             current_instance,
+            issue_id,
+            project_id,
+            workspace_id,
+            actor_id,
+            issue_activities,
+            epoch,
+        )
+    if requested_data.get("lead_id"):
+        track_lead(
+            requested_data,
+            {},
             issue_id,
             project_id,
             workspace_id,

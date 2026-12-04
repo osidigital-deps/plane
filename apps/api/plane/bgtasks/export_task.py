@@ -159,6 +159,8 @@ def issue_export_task(
                 "state",
                 "created_by",
                 "estimate_point",
+                "lead",
+                "held_for__project",
             )
             .prefetch_related(
                 "labels",

@@ -61,7 +61,7 @@ export const AllIssueQuickActions = observer(function AllIssueQuickActions(props
       name: `${issue.name} (copy)`,
       sourceIssueId: issue.id,
     },
-    ["id"]
+    ["id", "held_for_id"]
   );
 
   // Menu items and modals using helper

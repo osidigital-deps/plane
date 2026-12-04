@@ -117,6 +117,7 @@ export const IssueDetailsSidebar = observer(function IssueDetailsSidebar(props: 
                 projectId={projectId?.toString() ?? ""}
                 placeholder="Add lead"
                 multiple={false}
+                showUserDetails
                 buttonVariant="transparent-with-text"
                 className="group w-full grow"
                 buttonContainerClassName="w-full text-left h-7.5"

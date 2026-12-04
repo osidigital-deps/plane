@@ -70,7 +70,7 @@ export const CycleIssueQuickActions = observer(function CycleIssueQuickActions(p
       name: `${issue.name} (copy)`,
       sourceIssueId: issue.id,
     },
-    ["id"]
+    ["id", "held_for_id"]
   );
 
   // Menu items and modals using helper

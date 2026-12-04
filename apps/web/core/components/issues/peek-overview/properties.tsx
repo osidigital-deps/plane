@@ -5,6 +5,7 @@
  */
 
 import { observer } from "mobx-react";
+import { CirclePause, Crown } from "lucide-react";
 // i18n
 import { useTranslation } from "@plane/i18n";
 // ui icons
@@ -42,6 +43,15 @@ import { IssueCycleSelect } from "../issue-detail/cycle-select";
 import { IssueCustomProperties } from "../issue-detail/custom-properties";
 import { IssueLabel } from "../issue-detail/label";
 import { IssueModuleSelect } from "../issue-detail/module-select";
+import { HoldControl } from "@/components/team-metrics/hold-control";
+
+function LeadIcon({ className }: { className?: string }) {
+  return <Crown className={className} />;
+}
+
+function HoldIcon({ className }: { className?: string }) {
+  return <CirclePause className={className} />;
+}
 
 interface IPeekOverviewProperties {
   workspaceSlug: string;
@@ -91,6 +101,35 @@ export const PeekOverviewProperties = observer(function PeekOverviewProperties(p
             buttonClassName={`text-body-xs-medium ${issue?.state_id ? "" : "text-placeholder"}`}
             dropdownArrow
             dropdownArrowClassName="h-3.5 w-3.5 hidden group-hover:inline"
+          />
+        </SidebarPropertyListItem>
+
+        <SidebarPropertyListItem icon={LeadIcon} label={t("common.lead")}>
+          <MemberDropdown
+            value={issue?.lead_id ?? null}
+            onChange={(val) => issueOperations.update(workspaceSlug, projectId, issueId, { lead_id: val })}
+            disabled={disabled}
+            projectId={projectId}
+            placeholder="Add lead"
+            multiple={false}
+            showUserDetails
+            buttonVariant="transparent-with-text"
+            className="group w-full grow"
+            buttonContainerClassName="w-full text-left h-7.5"
+            buttonClassName={`text-body-xs-medium justify-between ${issue?.lead_id ? "" : "text-placeholder"}`}
+            hideIcon={!issue.lead_id}
+            dropdownArrow
+            dropdownArrowClassName="h-3.5 w-3.5 hidden group-hover:inline"
+          />
+        </SidebarPropertyListItem>
+
+        <SidebarPropertyListItem icon={HoldIcon} label="Hold">
+          <HoldControl
+            workspaceSlug={workspaceSlug}
+            projectId={projectId}
+            issue={issue}
+            disabled={disabled}
+            onChange={() => issueOperations.fetch(workspaceSlug, projectId, issueId, false)}
           />
         </SidebarPropertyListItem>
 

@@ -57,6 +57,16 @@ export const BASE_NOTIFICATION_CONTENT_MAP: TNotificationContentMap = {
     value: newValue !== "" ? newValue : oldValue,
     showConnector: false,
   }),
+  lead: ({ newValue, oldValue }) => ({
+    action: newValue ? "set the lead to" : "removed the lead",
+    value: newValue ? newValue : oldValue,
+    showConnector: false,
+  }),
+  held_for: ({ newValue }) => ({
+    action: newValue ? "put this work item on hold for" : "cleared what this work item was on hold for",
+    value: newValue ? newValue : null,
+    showConnector: false,
+  }),
   start_date: ({ newValue }) => ({
     action: newValue !== "" ? "set start date" : "removed the start date",
     value: renderFormattedDate(newValue),

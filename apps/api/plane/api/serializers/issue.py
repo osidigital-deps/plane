@@ -146,6 +146,26 @@ class IssueSerializer(BaseSerializer):
         ):
             raise serializers.ValidationError("Estimate point is not valid please pass a valid estimate_point_id")
 
+        # The lead must be an active member (not a guest) of the project
+        if (
+            data.get("lead")
+            and not ProjectMember.objects.filter(
+                project_id=self.context.get("project_id"),
+                member_id=data.get("lead").id,
+                is_active=True,
+                role__gte=15,
+            ).exists()
+        ):
+            raise serializers.ValidationError("Lead must be an active member of the project")
+
+        # held_for must be another work item in the same workspace
+        if data.get("held_for"):
+            held_for = data.get("held_for")
+            if self.instance is not None and held_for.id == self.instance.id:
+                raise serializers.ValidationError("A work item cannot be on hold for itself")
+            if str(held_for.workspace_id) != str(self.context.get("workspace_id")):
+                raise serializers.ValidationError("held_for must be a work item in the same workspace")
+
         return data
 
     def create(self, validated_data):
