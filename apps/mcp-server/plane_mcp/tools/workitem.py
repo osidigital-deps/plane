@@ -19,7 +19,6 @@ from plane.models.query_params import (
     WorkItemQueryParams,
 )
 from plane.models.work_items import (
-    CreateWorkItem,
     PaginatedWorkItemResponse,
     UpdateWorkItem,
     WorkItem,
@@ -29,6 +28,7 @@ from plane.models.work_items import (
 from pydantic import Field
 
 from plane_mcp.client import get_plane_client_context
+from plane_mcp.fork_api import ForkCreateWorkItem, ForkUpdateWorkItem
 from plane_mcp.pql_reference import PQL_FIELD_HINT
 from plane_mcp.toolkit import (
     Action,
@@ -69,6 +69,11 @@ WRITE_FIELDS = (
     "estimate_point",
     "external_source",
     "external_id",
+    # OSI fork fields
+    "lead",
+    "reviewer",
+    "held_for",
+    "actual_end_date",
 )
 QUERY_FIELDS = ("order_by", "per_page", "cursor", "expand", "fields", "external_id", "external_source")
 
@@ -145,10 +150,14 @@ FOOTER = (
     f"priority: {', '.join(PRIORITIES)}.\n"
     "UUID fields (assignees, labels, state, parent, type_id) need UUIDs -- list the relevant "
     "resource first if you only have a name.\n"
+    "lead and reviewer are user ids of project members (the person accountable for the item, and who reviews it); "
+    "held_for is the id of another work item this one is on hold for; actual_end_date (YYYY-MM-DD) is when the "
+    "work really finished. Pass null to clear any of them. Custom property values are set with the "
+    "custom_property tool.\n"
     "description_stripped is plain text and is wrapped into HTML on save; description_html wins "
     "if both are given.\n"
-    "To clear a field on update: assignees=[] or labels=[], and start_date=null or "
-    "target_date=null. A field you leave out is not changed.\n"
+    "To clear a field on update: assignees=[] or labels=[], and start_date=null, target_date=null, "
+    "lead=null, reviewer=null, held_for=null or actual_end_date=null. A field you leave out is not changed.\n"
     "fields is a sparse fieldset: use `project`, not project_id, and `description_html`, not "
     "description.\n"
     f"count group_by and sub_group_by accept: {', '.join(GROUP_BY_VALUES)}. These are grouping "
@@ -235,6 +244,11 @@ def register(mcp: FastMCP) -> None:
         # Tri-state: False publishes a draft, unset leaves the flag alone.
         is_draft: bool | None = None,
         archive: bool | None = None,
+        # OSI fork fields. "" leaves the field alone; None clears it.
+        lead: str | None = "",
+        reviewer: str | None = "",
+        held_for: str | None = "",
+        actual_end_date: str | None = "",
     ) -> WorkItem | WorkItemDetail | WorkItemSearch | dict[str, Any] | list[Any] | str | None:
         client, workspace_slug = get_plane_client_context()
 
@@ -274,9 +288,11 @@ def register(mcp: FastMCP) -> None:
                 "state": opt(state),
                 "estimate_point": opt(estimate_point),
             }
+            fork = {"lead": lead, "reviewer": reviewer, "held_for": held_for, "actual_end_date": actual_end_date}
+            payload |= {field: opt(value) for field, value in fork.items()}
             supplied = {field: value for field, value in payload.items() if value is not None}
-            dates = {"start_date": start_date, "target_date": target_date}
-            return supplied | {field: None for field, value in dates.items() if value is None}
+            clearable = {"start_date": start_date, "target_date": target_date, **fork}
+            return supplied | {field: None for field, value in clearable.items() if value is None}
 
         if action in ("list", "list_archived"):
             if action == "list_archived" and not project_id:
@@ -355,7 +371,7 @@ def register(mcp: FastMCP) -> None:
             return client.work_items.create(
                 workspace_slug=workspace_slug,
                 project_id=project_id,
-                data=CreateWorkItem(**write_payload()),
+                data=ForkCreateWorkItem(**write_payload()),
             )
 
         if not workitem_id:
@@ -374,7 +390,7 @@ def register(mcp: FastMCP) -> None:
                 workspace_slug=workspace_slug,
                 project_id=project_id,
                 work_item_id=workitem_id,
-                data=UpdateWorkItem(**write_payload()),
+                data=ForkUpdateWorkItem(**write_payload()),
             )
 
         if action == "delete":

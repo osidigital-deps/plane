@@ -18,6 +18,7 @@ from types import ModuleType
 
 from plane_mcp.tools import (
     collection,
+    custom_property,
     customer,
     customer_property,
     customer_request,
@@ -80,6 +81,7 @@ RESOURCES: tuple[ModuleType, ...] = (
     workspace,
     template,
     collection,
+    custom_property,
 )
 
 

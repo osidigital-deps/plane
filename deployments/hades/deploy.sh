@@ -15,6 +15,9 @@
 #   6. on any failure after step 3, restore the compose file and restart the
 #      old images. Migrations are NOT reversed: ours are additive, so the old
 #      image runs against the migrated schema (see the runbook's Roll back).
+#   6b. once Plane is healthy, build plane-mcp:wit-<sha7> from apps/mcp-server and
+#      swap the MCP container (/data/plane-mcp); if it does not answer, the old one
+#      is restored. Never rolls Plane back.
 #   7. remove old wit-* images; the Docker root (/) is short on space
 #
 # What it deliberately does not touch: admin, space, live and proxy stay on the
@@ -174,6 +177,48 @@ done
 trap - ERR
 step "deployed $TAG: web=$web api=$api"
 compose ps --format '{{.Service}}\t{{.Image}}\t{{.Status}}' | grep -E '^(web|api|worker|beat-worker|migrator)\b' || true
+
+# -------------------------------------------------------- 6b. MCP server
+# The Plane MCP server (apps/mcp-server, the OSI fork of plane-mcp-server) is built from the same commit and
+# swapped in only after Plane itself is healthy. Its failure never rolls Plane back: the previous MCP compose
+# file and image are restored and the deploy still succeeds, with the MCP problem in the log.
+MCP_DIR=/data/plane-mcp
+MCP_COMPOSE=$MCP_DIR/docker-compose.yml
+MCP_TEMPLATE=$SRC/deployments/hades/plane-mcp.compose.yml
+mcp_up() { (cd "$MCP_DIR" && docker compose up -d --pull never) >>"$LOG" 2>&1; }
+mcp_answers() { # the HTTP endpoint answers (any status) and the container is running
+  local code
+  for _ in $(seq 24); do # up to 2 minutes
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://100.121.200.121:8211/http/api-key/mcp || true)
+    if [[ $code != 000 && $(docker inspect -f '{{.State.Status}}' plane-mcp 2>/dev/null) == running ]]; then
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+if [[ -f $SRC/apps/mcp-server/Dockerfile && -f $MCP_TEMPLATE && -d $MCP_DIR ]]; then
+  if ! docker image inspect "plane-mcp:$TAG" >/dev/null 2>&1; then
+    step "building plane-mcp:$TAG"
+    docker build --progress=plain -t "plane-mcp:$TAG" "$SRC/apps/mcp-server" >>"$LOG" 2>&1 || step "MCP build failed; keeping the running MCP"
+  fi
+  if docker image inspect "plane-mcp:$TAG" >/dev/null 2>&1; then
+    cp -p "$MCP_COMPOSE" "$MCP_COMPOSE.bak-$TS" 2>/dev/null || true
+    sed "s/__TAG__/$TAG/" "$MCP_TEMPLATE" >"$MCP_COMPOSE"
+    if mcp_up && mcp_answers; then
+      step "MCP server running plane-mcp:$TAG"
+    else
+      step "MCP server did not come up on plane-mcp:$TAG; restoring the previous one"
+      docker logs --tail 40 plane-mcp >>"$LOG" 2>&1 || true
+      if [[ -f $MCP_COMPOSE.bak-$TS ]]; then cp -p "$MCP_COMPOSE.bak-$TS" "$MCP_COMPOSE" && mcp_up || true; fi
+    fi
+  fi
+  # keep the running MCP image and the previous wit-* build; drop older ones
+  RUNNING_MCP=$(docker inspect -f '{{.Config.Image}}' plane-mcp 2>/dev/null || true)
+  docker images plane-mcp --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' | grep -E $'\tplane-mcp:wit-' | sort -r |
+    cut -f2 | grep -vx -e "$RUNNING_MCP" | tail -n +2 | xargs -r docker rmi >>"$LOG" 2>&1 || true
+  find "$MCP_DIR" -maxdepth 1 -name 'docker-compose.yml.bak-*' -mtime +30 -delete || true
+fi
 
 # ---------------------------------------------------------------- 7. tidy up
 step "removing old builds (keeping $TAG and $KEEP_BUILDS before it)"

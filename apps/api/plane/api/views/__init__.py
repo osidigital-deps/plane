@@ -72,3 +72,10 @@ from .user import UserEndpoint
 from .invite import WorkspaceInvitationsViewset
 
 from .sticky import StickyViewSet
+
+from .custom_property import (
+    WorkItemTypeListAPIEndpoint,
+    WorkItemTypeDetailAPIEndpoint,
+    CustomPropertyListAPIEndpoint,
+    WorkItemCustomPropertyValueAPIEndpoint,
+)

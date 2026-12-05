@@ -1,0 +1,23 @@
+# Plane MCP server on hades - streamable HTTP, tailnet only. Installed as /data/plane-mcp/docker-compose.yml
+# (compose project `plane-mcp`) by deployments/hades/deploy.sh, which replaces __TAG__ with the deployed build.
+# The image is built from apps/mcp-server (the OSI fork of plane-mcp-server) in the same commit as Plane.
+# No secrets here and none on the host: each MCP client sends its own Plane personal access token
+# (Authorization: Bearer) and workspace slug (x-workspace-slug) to /http/api-key/mcp.
+services:
+  plane-mcp:
+    image: plane-mcp:__TAG__
+    container_name: plane-mcp
+    restart: unless-stopped
+    environment:
+      PLANE_BASE_URL: https://plane.oneenginehq.com
+      FASTMCP_HOST: 0.0.0.0
+      FASTMCP_PORT: "8211"
+      LOG_PAYLOADS: "false"
+      # `http` mode always builds the OAuth transport too and refuses to start
+      # without these. Plane CE has no OAuth app registration, so they are inert
+      # placeholders (not secrets): only /http/api-key/mcp is usable.
+      PLANE_OAUTH_PROVIDER_CLIENT_ID: unused-ce-has-no-oauth
+      PLANE_OAUTH_PROVIDER_CLIENT_SECRET: unused-ce-has-no-oauth
+      PLANE_OAUTH_PROVIDER_BASE_URL: https://plane-mcp.lab.oneenginehq.com
+    ports:
+      - "100.121.200.121:8211:8211"
