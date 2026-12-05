@@ -79,3 +79,14 @@ from .custom_property import (
     CustomPropertyListAPIEndpoint,
     WorkItemCustomPropertyValueAPIEndpoint,
 )
+
+from .timesheet import (
+    TimesheetWeekAPIEndpoint,
+    TimesheetSubmitAPIEndpoint,
+    TimesheetReviewAPIEndpoint,
+    TimesheetReportAPIEndpoint,
+    TimesheetSummaryAPIEndpoint,
+    TimesheetActivityAPIEndpoint,
+    TimesheetProjectSettingAPIEndpoint,
+    WorkItemWorkLogAPIEndpoint,
+)

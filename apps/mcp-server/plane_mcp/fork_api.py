@@ -57,3 +57,56 @@ class ForkApi(BaseResource):
             f"{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/custom-property-values",
             {"values": values},
         )
+
+    # ---- timesheets ---------------------------------------------------------------------------------------------
+    def timesheet_week(self, workspace_slug: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._get(f"{workspace_slug}/timesheets/week", params=params or None)
+
+    def set_timesheet_week(self, workspace_slug: str, data: dict[str, Any]) -> dict[str, Any]:
+        return self._put(f"{workspace_slug}/timesheets/week", data)
+
+    def submit_timesheet_week(self, workspace_slug: str, data: dict[str, Any]) -> dict[str, Any]:
+        return self._post(f"{workspace_slug}/timesheets/week/submit", data)
+
+    def timesheet_review(self, workspace_slug: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._get(f"{workspace_slug}/timesheets/review", params=params or None)
+
+    def review_timesheet(self, workspace_slug: str, data: dict[str, Any]) -> dict[str, Any]:
+        return self._post(f"{workspace_slug}/timesheets/review", data)
+
+    def timesheet_report(self, workspace_slug: str, params: dict[str, Any]) -> dict[str, Any]:
+        return self._get(f"{workspace_slug}/timesheets/report", params=params)
+
+    def timesheet_summary(self, workspace_slug: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._get(f"{workspace_slug}/timesheets/summary", params=params or None)
+
+    def write_timesheet_summary(self, workspace_slug: str, data: dict[str, Any]) -> dict[str, Any]:
+        return self._post(f"{workspace_slug}/timesheets/summary", data)
+
+    def work_item_time(self, workspace_slug: str, project_id: str, work_item_id: str) -> Any:
+        return self._get(f"{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/work-logs")
+
+    def log_work_item_time(
+        self, workspace_slug: str, project_id: str, work_item_id: str, data: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._post(f"{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/work-logs", data)
+
+    def timesheet_activities(self, workspace_slug: str, project_id: str) -> list[dict[str, Any]]:
+        return self._get(f"{workspace_slug}/projects/{project_id}/timesheets/activities")
+
+    def add_timesheet_activity(self, workspace_slug: str, project_id: str, data: dict[str, Any]) -> Any:
+        return self._post(f"{workspace_slug}/projects/{project_id}/timesheets/activities", data)
+
+    def update_timesheet_activity(
+        self, workspace_slug: str, project_id: str, activity_id: str, data: dict[str, Any]
+    ) -> Any:
+        return self._patch(f"{workspace_slug}/projects/{project_id}/timesheets/activities/{activity_id}", data)
+
+    def remove_timesheet_activity(self, workspace_slug: str, project_id: str, activity_id: str) -> Any:
+        return self._delete(f"{workspace_slug}/projects/{project_id}/timesheets/activities/{activity_id}")
+
+    def osi_mapping(self, workspace_slug: str, project_id: str) -> dict[str, Any]:
+        return self._get(f"{workspace_slug}/projects/{project_id}/timesheets/osi")
+
+    def set_osi_mapping(self, workspace_slug: str, project_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        return self._put(f"{workspace_slug}/projects/{project_id}/timesheets/osi", data)

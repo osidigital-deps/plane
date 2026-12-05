@@ -112,7 +112,7 @@ Where the workspace owns a resource outright, both directions of wrong-scope wri
 | `release_tag` | `list` · `retrieve` · `create` · `update` · `delete` |
 | `state` | `list` · `retrieve` · `create` · `update` · `delete` |
 | `template` | `list` · `create` · `update` · `delete` |
-| `work_log` | `list` · `create` · `update` · `delete` |
+| `timesheet` | `log_time` · `workitem_time` · `get_week` · `set_week` · `submit_week` · `withdraw_week` · `review_queue` · `approve` · `reject` · `report` · `summary` · `write_summary` · `list_activities` · `add_activity` · `update_activity` · `remove_activity` · `get_osi_mapping` · `set_osi_mapping` |
 | `workitem` | `list` · `list_archived` · `retrieve` · `retrieve_by_identifier` · `search` · `count` · `create` · `update` · `delete` · `archive` · `manage_assignee` · `manage_label` |
 | `workitem_activity` | `list` · `retrieve` |
 | `workitem_attachment` | `list` · `read` · `download_url` · `upload_from_url` · `delete` |
