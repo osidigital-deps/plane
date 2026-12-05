@@ -7,26 +7,26 @@
     }
   },
   "project_cycles": {
-    "add_cycle": "Add cycle",
+    "add_cycle": "Add sprint",
     "more_details": "More details",
-    "cycle": "Cycle",
-    "update_cycle": "Update cycle",
-    "create_cycle": "Create cycle",
-    "no_matching_cycles": "No matching cycles",
-    "remove_filters_to_see_all_cycles": "Remove the filters to see all cycles",
-    "remove_search_criteria_to_see_all_cycles": "Remove the search criteria to see all cycles",
-    "only_completed_cycles_can_be_archived": "Only completed cycles can be archived",
+    "cycle": "Sprint",
+    "update_cycle": "Update sprint",
+    "create_cycle": "Create sprint",
+    "no_matching_cycles": "No matching sprints",
+    "remove_filters_to_see_all_cycles": "Remove the filters to see all sprints",
+    "remove_search_criteria_to_see_all_cycles": "Remove the search criteria to see all sprints",
+    "only_completed_cycles_can_be_archived": "Only completed sprints can be archived",
     "start_date": "Start date",
     "end_date": "End date",
     "in_your_timezone": "In your timezone",
     "transfer_work_items": "Transfer {count} work items",
     "transfer": {
-      "no_cycles_available": "No other cycles available to transfer work items to."
+      "no_cycles_available": "No other sprints available to transfer work items to."
     },
     "date_range": "Date range",
     "add_date": "Add date",
     "active_cycle": {
-      "label": "Active cycle",
+      "label": "Active sprint",
       "progress": "Progress",
       "chart": "Burndown chart",
       "priority_issue": "Priority work items",
@@ -39,10 +39,10 @@
       "leading": "Leading"
     },
     "upcoming_cycle": {
-      "label": "Upcoming cycle"
+      "label": "Upcoming sprint"
     },
     "completed_cycle": {
-      "label": "Completed cycle"
+      "label": "Completed sprint"
     },
     "status": {
       "days_left": "Days left",
@@ -53,68 +53,68 @@
     },
     "action": {
       "restore": {
-        "title": "Restore cycle",
+        "title": "Restore sprint",
         "success": {
-          "title": "Cycle restored",
-          "description": "The cycle has been restored."
+          "title": "Sprint restored",
+          "description": "The sprint has been restored."
         },
         "failed": {
-          "title": "Cycle restore failed",
-          "description": "The cycle could not be restored. Please try again."
+          "title": "Sprint restore failed",
+          "description": "The sprint could not be restored. Please try again."
         }
       },
       "favorite": {
-        "loading": "Adding cycle to favorites",
+        "loading": "Adding sprint to favorites",
         "success": {
-          "description": "Cycle added to favorites.",
+          "description": "Sprint added to favorites.",
           "title": "Success!"
         },
         "failed": {
-          "description": "Couldn't add the cycle to favorites. Please try again.",
+          "description": "Couldn't add the sprint to favorites. Please try again.",
           "title": "Error!"
         }
       },
       "unfavorite": {
-        "loading": "Removing cycle from favorites",
+        "loading": "Removing sprint from favorites",
         "success": {
-          "description": "Cycle removed from favorites.",
+          "description": "Sprint removed from favorites.",
           "title": "Success!"
         },
         "failed": {
-          "description": "Couldn't remove the cycle from favorites. Please try again.",
+          "description": "Couldn't remove the sprint from favorites. Please try again.",
           "title": "Error!"
         }
       },
       "update": {
-        "loading": "Updating cycle",
+        "loading": "Updating sprint",
         "success": {
-          "description": "Cycle updated successfully.",
+          "description": "Sprint updated successfully.",
           "title": "Success!"
         },
         "failed": {
-          "description": "Error updating the cycle. Please try again.",
+          "description": "Error updating the sprint. Please try again.",
           "title": "Error!"
         },
         "error": {
-          "already_exists": "You already have a cycle on the given dates, if you want to create a draft cycle, you can do that by removing both the dates."
+          "already_exists": "You already have a sprint on the given dates, if you want to create a draft sprint, you can do that by removing both the dates."
         }
       }
     },
     "empty_state": {
       "general": {
-        "title": "Group and timebox your work in Cycles.",
+        "title": "Group and timebox your work in Sprints.",
         "description": "Break work down by timeboxed chunks, work backwards from your project deadline to set dates, and make tangible progress as a team.",
         "primary_button": {
-          "text": "Set your first cycle",
+          "text": "Set your first sprint",
           "comic": {
-            "title": "Cycles are repetitive time-boxes.",
-            "description": "A sprint, an iteration, and or any other term you use for weekly or fortnightly tracking of work is a cycle."
+            "title": "Sprints are repetitive time-boxes.",
+            "description": "A sprint, an iteration, and or any other term you use for weekly or fortnightly tracking of work is a sprint."
           }
         }
       },
       "no_issues": {
-        "title": "No work items added to the cycle",
-        "description": "Add or create work items you wish to timebox and deliver within this cycle",
+        "title": "No work items added to the sprint",
+        "description": "Add or create work items you wish to timebox and deliver within this sprint",
         "primary_button": {
           "text": "Create new work item"
         },
@@ -123,16 +123,16 @@
         }
       },
       "completed_no_issues": {
-        "title": "No work items in the cycle",
-        "description": "No work items in the cycle. Work items are either transferred or hidden. To see hidden work items if any, update your display properties accordingly."
+        "title": "No work items in the sprint",
+        "description": "No work items in the sprint. Work items are either transferred or hidden. To see hidden work items if any, update your display properties accordingly."
       },
       "active": {
-        "title": "No active cycle",
-        "description": "An active cycle includes any period that encompasses today's date within its range. Find the progress and details of the active cycle here."
+        "title": "No active sprint",
+        "description": "An active sprint includes any period that encompasses today's date within its range. Find the progress and details of the active sprint here."
       },
       "archived": {
-        "title": "No archived cycles yet",
-        "description": "To tidy up your project, archive completed cycles. Find them here once archived."
+        "title": "No archived sprints yet",
+        "description": "To tidy up your project, archive completed sprints. Find them here once archived."
       }
     }
   },
@@ -195,8 +195,8 @@
         "primary_button": {
           "text": "Create your first work item",
           "comic": {
-            "title": "Work items are building blocks in Plane.",
-            "description": "Redesign the Plane UI, Rebrand the company, or Launch the new fuel injection system are examples of work items that likely have sub-work items."
+            "title": "Work items are building blocks in OSIris.",
+            "description": "Redesign the OSIris UI, Rebrand the company, or Launch the new fuel injection system are examples of work items that likely have sub-work items."
           }
         }
       },
@@ -216,27 +216,27 @@
     }
   },
   "project_module": {
-    "add_module": "Add Module",
-    "update_module": "Update Module",
-    "create_module": "Create Module",
-    "archive_module": "Archive Module",
-    "restore_module": "Restore Module",
-    "delete_module": "Delete module",
+    "add_module": "Add Epic",
+    "update_module": "Update Epic",
+    "create_module": "Create Epic",
+    "archive_module": "Archive Epic",
+    "restore_module": "Restore Epic",
+    "delete_module": "Delete epic",
     "empty_state": {
       "general": {
-        "title": "Map your project milestones to Modules and track aggregated work easily.",
-        "description": "A group of work items that belong to a logical, hierarchical parent form a module. Think of them as a way to track work by project milestones. They have their own periods and deadlines as well as analytics to help you see how close or far you are from a milestone.",
+        "title": "Map your project milestones to Epics and track aggregated work easily.",
+        "description": "A group of work items that belong to a logical, hierarchical parent form an epic. Think of them as a way to track work by project milestones. They have their own periods and deadlines as well as analytics to help you see how close or far you are from a milestone.",
         "primary_button": {
-          "text": "Build your first module",
+          "text": "Build your first epic",
           "comic": {
-            "title": "Modules help group work by hierarchy.",
-            "description": "A cart module, a chassis module, and a warehouse module are all good example of this grouping."
+            "title": "Epics help group work by hierarchy.",
+            "description": "A cart epic, a chassis epic, and a warehouse epic are all good example of this grouping."
           }
         }
       },
       "no_issues": {
-        "title": "No work items in the module",
-        "description": "Create or add work items which you want to accomplish as part of this module",
+        "title": "No work items in the epic",
+        "description": "Create or add work items which you want to accomplish as part of this epic",
         "primary_button": {
           "text": "Create new work items"
         },
@@ -245,34 +245,34 @@
         }
       },
       "archived": {
-        "title": "No archived Modules yet",
-        "description": "To tidy up your project, archive completed or cancelled modules. Find them here once archived."
+        "title": "No archived Epics yet",
+        "description": "To tidy up your project, archive completed or cancelled epics. Find them here once archived."
       },
       "sidebar": {
-        "in_active": "This module isn't active yet.",
+        "in_active": "This epic isn't active yet.",
         "invalid_date": "Invalid date. Please enter valid date."
       }
     },
     "quick_actions": {
-      "archive_module": "Archive module",
-      "archive_module_description": "Only completed or canceled\nmodule can be archived.",
-      "delete_module": "Delete module"
+      "archive_module": "Archive epic",
+      "archive_module_description": "Only completed or canceled\nepic can be archived.",
+      "delete_module": "Delete epic"
     },
     "toast": {
       "copy": {
-        "success": "Module link copied to clipboard"
+        "success": "Epic link copied to clipboard"
       },
       "delete": {
-        "success": "Module deleted successfully",
-        "error": "Failed to delete module"
+        "success": "Epic deleted successfully",
+        "error": "Failed to delete epic"
       }
     }
   },
   "project_page": {
     "empty_state": {
       "general": {
-        "title": "Write a note, a doc, or a full knowledge base. Get Galileo, Plane's AI assistant, to help you get started",
-        "description": "Pages are thoughts potting space in Plane. Take down meeting notes, format them easily, embed work items, lay them out using a library of components, and keep them all in your project's context. To make short work of any doc, invoke Galileo, Plane's AI, with a shortcut or the click of a button.",
+        "title": "Write a note, a doc, or a full knowledge base. Get Galileo, OSIris's AI assistant, to help you get started",
+        "description": "Pages are thoughts potting space in OSIris. Take down meeting notes, format them easily, embed work items, lay them out using a library of components, and keep them all in your project's context. To make short work of any doc, invoke Galileo, OSIris's AI, with a shortcut or the click of a button.",
         "primary_button": {
           "text": "Create your first page"
         }
@@ -307,15 +307,15 @@
         }
       },
       "cycle": {
-        "title": "Cycles is not enabled for this project.",
-        "description": "Break work down by timeboxed chunks, work backwards from your project deadline to set dates, and make tangible progress as a team. Enable the cycles feature for your project to start using them.",
+        "title": "Sprints is not enabled for this project.",
+        "description": "Break work down by timeboxed chunks, work backwards from your project deadline to set dates, and make tangible progress as a team. Enable the sprints feature for your project to start using them.",
         "primary_button": {
           "text": "Manage features"
         }
       },
       "module": {
-        "title": "Modules are not enabled for the project.",
-        "description": "Modules are the building blocks of your project. Enable modules from project settings to start using them.",
+        "title": "Epics are not enabled for the project.",
+        "description": "Epics are the building blocks of your project. Enable epics from project settings to start using them.",
         "primary_button": {
           "text": "Manage features"
         }

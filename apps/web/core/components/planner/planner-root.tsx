@@ -84,8 +84,8 @@ const GROUP_OPTIONS: { key: TPlannerGroupKey; label: string }[] = [
   { key: "state_group", label: "State group" },
   { key: "priority", label: "Priority" },
   { key: "type", label: "Type" },
-  { key: "parent", label: "Parent (epic)" },
-  { key: "module", label: "Module" },
+  { key: "parent", label: "Parent" },
+  { key: "module", label: "Epic" },
 ];
 
 const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
@@ -646,7 +646,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
       );
     }
     if (groupBy === "parent") {
-      if (value === NONE_VALUE) return <span className="text-tertiary">Not part of an epic</span>;
+      if (value === NONE_VALUE) return <span className="text-tertiary">No parent</span>;
       const epic = issuesById.get(value);
       return (
         <span className="flex min-w-0 items-center gap-1.5">
@@ -654,13 +654,13 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
           <span className="text-tertiary">
             {project?.identifier}-{epic?.sequence_id}
           </span>
-          <span className="truncate">{epic?.name ?? "Epic"}</span>
+          <span className="truncate">{epic?.name ?? "Parent"}</span>
         </span>
       );
     }
     if (groupBy === "module") {
-      if (value === NONE_VALUE) return <span className="text-tertiary">No module</span>;
-      return <span className="truncate">{getModuleById(value)?.name ?? "Module"}</span>;
+      if (value === NONE_VALUE) return <span className="text-tertiary">No epic</span>;
+      return <span className="truncate">{getModuleById(value)?.name ?? "Epic"}</span>;
     }
     if (groupBy === "type") {
       const issueType = issueTypes.find((type) => type.id === value);

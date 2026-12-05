@@ -21,18 +21,18 @@ export const INDIVIDUAL_WEBHOOK_OPTIONS: {
   },
   {
     key: "cycle",
-    label: "Cycles",
-    description: "Cycle created, updated, or deleted",
+    label: "Sprints",
+    description: "Sprint created, updated, or deleted",
   },
   {
     key: "issue",
     label: "Work items",
-    description: "Work item created, updated, deleted, added to a cycle or module",
+    description: "Work item created, updated, deleted, added to a sprint or epic",
   },
   {
     key: "module",
-    label: "Modules",
-    description: "Module created, updated, or deleted",
+    label: "Epics",
+    description: "Epic created, updated, or deleted",
   },
   {
     key: "issue_comment",

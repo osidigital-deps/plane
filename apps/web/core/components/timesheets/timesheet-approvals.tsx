@@ -157,7 +157,7 @@ export const TimesheetApprovals = observer(function TimesheetApprovals(props: Pr
       {data && byPerson.length === 0 && (
         <p className="rounded-md border border-dashed border-subtle px-3 py-6 text-center text-body-sm-regular text-tertiary">
           {show === "waiting"
-            ? "No hours waiting for your approval this week. You approve hours on work items you lead, or that are in a module you lead."
+            ? "No hours waiting for your approval this week. You approve hours on work items you lead, or that are in an epic you lead."
             : "No submitted hours on work items you review this week."}
         </p>
       )}

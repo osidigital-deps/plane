@@ -170,7 +170,7 @@
           },
           "company_name": {
             "label": "Company name",
-            "placeholder": "Plane",
+            "placeholder": "OSIris",
             "validation": {
               "required": "Company name is required",
               "maxLength": "Company name should be less than 255 characters"
@@ -227,7 +227,7 @@
     "empty_state": {
       "upgrade": {
         "title": "Templates",
-        "description": "With project, work-item, and page templates in Plane, you don't have to create a project from scratch or set work item props manually.",
+        "description": "With project, work-item, and page templates in OSIris, you don't have to create a project from scratch or set work item props manually.",
         "sub_description": "Get 80% of your admin time back when you use Templates."
       },
       "no_templates": {
@@ -237,7 +237,7 @@
         "description": "No labels yet. Create labels to help organize and filter work items in you project."
       },
       "no_modules": {
-        "description": "No modules yet. Organize work into sub-projects with dedicated leads and assignees."
+        "description": "No epics yet. Organize work into sub-projects with dedicated leads and assignees."
       },
       "no_work_items": {
         "description": "No work items yet. Add one to structure your work better."

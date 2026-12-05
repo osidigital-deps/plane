@@ -112,7 +112,7 @@ export const TimesheetReport = observer(function TimesheetReport(props: Props) {
               { label: "Waiting approval", value: data.totals.submitted_hours },
               { label: "Not submitted", value: data.totals.draft_hours },
               { label: "People", value: data.totals.people },
-              { label: "Epics worked on", value: data.totals.epics },
+              { label: "Parent items worked on", value: data.totals.epics },
             ].map((tile) => (
               <div key={tile.label} className="rounded-md border border-subtle px-3 py-2">
                 <div className="text-caption-sm-medium text-tertiary">{tile.label}</div>
@@ -154,7 +154,7 @@ export const TimesheetReport = observer(function TimesheetReport(props: Props) {
 
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <section className="rounded-md border border-subtle p-3">
-                  <h4 className="mb-2 text-body-sm-medium">Effort by epic</h4>
+                  <h4 className="mb-2 text-body-sm-medium">Effort by parent item</h4>
                   <ul className="flex flex-col gap-2">
                     {data.by_epic.map((row) => (
                       <li key={row.epic?.id ?? "none"} className="flex flex-col gap-1">
@@ -177,7 +177,7 @@ export const TimesheetReport = observer(function TimesheetReport(props: Props) {
                               <span className="truncate">{row.epic.name}</span>
                             </button>
                           ) : (
-                            <span className="text-tertiary">Not part of an epic</span>
+                            <span className="text-tertiary">No parent</span>
                           )}
                           <span className="ml-auto flex-shrink-0 text-tertiary">
                             {row.people} {row.people === 1 ? "person" : "people"} · {row.work_items} items
@@ -303,7 +303,7 @@ export const TimesheetReport = observer(function TimesheetReport(props: Props) {
                   <thead>
                     <tr className="text-caption-sm-medium text-tertiary">
                       <th className="pb-1 text-left font-medium">Work item</th>
-                      <th className="pb-1 text-left font-medium">Epic</th>
+                      <th className="pb-1 text-left font-medium">Parent</th>
                       <th className="pb-1 text-right font-medium">People</th>
                       <th className="pb-1 text-right font-medium">Hours</th>
                     </tr>

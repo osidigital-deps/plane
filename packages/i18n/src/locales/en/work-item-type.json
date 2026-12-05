@@ -15,7 +15,7 @@
       "properties": {
         "title": "Properties",
         "description": "Create and customize properties.",
-        "tooltip": "Each work item type comes with a default set of properties like Title, Description, Assignee, State, Priority, Start date, Due date, Module, Cycle etc. You can also customize and add your own properties to tailor it to your team's needs.",
+        "tooltip": "Each work item type comes with a default set of properties like Title, Description, Assignee, State, Priority, Start date, Due date, Epic, Sprint etc. You can also customize and add your own properties to tailor it to your team's needs.",
         "add_button": "Add new property",
         "project": {
           "add_button": {
@@ -367,7 +367,7 @@
         },
         "confirmation": {
           "title": "Once enabled, Work item Types can't be disabled.",
-          "description": "Plane's Work Item will become the default work item type for this project and will show up with its icon and background in this project.",
+          "description": "OSIris's Work Item will become the default work item type for this project and will show up with its icon and background in this project.",
           "button": {
             "default": "Enable",
             "loading": "Setting up"

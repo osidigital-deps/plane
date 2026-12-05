@@ -40,7 +40,7 @@ export const ArchivedCyclesView = observer(function ArchivedCyclesView(props: IA
             className="mx-auto h-36 w-36 sm:h-48 sm:w-48"
             alt="No matching cycles"
           />
-          <h5 className="mt-7 mb-1 text-18 font-medium">No matching cycles</h5>
+          <h5 className="mt-7 mb-1 text-18 font-medium">No matching sprints</h5>
           <p className="text-14 text-placeholder">
             {archivedCyclesSearchQuery.trim() === ""
               ? "Remove the filters to see all cycles"

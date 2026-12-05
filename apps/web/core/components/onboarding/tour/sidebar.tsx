@@ -22,12 +22,12 @@ const sidebarOptions: {
   },
   {
     key: "cycles",
-    label: "Cycles",
+    label: "Sprints",
     Icon: CycleIcon,
   },
   {
     key: "modules",
-    label: "Modules",
+    label: "Epics",
     Icon: ModuleIcon,
   },
   {

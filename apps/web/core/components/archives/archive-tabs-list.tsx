@@ -24,12 +24,12 @@ const ARCHIVES_TAB_LIST: {
   },
   {
     key: "cycles",
-    label: "Cycles",
+    label: "Sprints",
     shouldRender: (projectDetails) => projectDetails.cycle_view,
   },
   {
     key: "modules",
-    label: "Modules",
+    label: "Epics",
     shouldRender: (projectDetails) => projectDetails.module_view,
   },
 ];

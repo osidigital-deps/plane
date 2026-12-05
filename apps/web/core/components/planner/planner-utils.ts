@@ -199,7 +199,7 @@ export const BAR_STYLE: Record<TBarStatus, { fill: string; label: string }> = {
 export const PRESETS: { label: string; levels: TPlannerGroupKey[] }[] = [
   { label: "Lead → Assignee", levels: ["lead", "assignee"] },
   { label: "Lead → State", levels: ["lead", "state"] },
-  { label: "Epic → Assignee", levels: ["parent", "assignee"] },
+  { label: "Parent → Assignee", levels: ["parent", "assignee"] },
   { label: "Assignee", levels: ["assignee"] },
   { label: "State", levels: ["state"] },
   { label: "Flat", levels: [] },

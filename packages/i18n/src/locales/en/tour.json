@@ -24,52 +24,52 @@
     },
     "cycle": {
       "step_zero": {
-        "title": "Make progress with Cycles",
-        "description": "Press Q to create a Cycle. Name it and set dates—only one cycle per project."
+        "title": "Make progress with Sprints",
+        "description": "Press Q to create a Sprint. Name it and set dates—only one sprint per project."
       },
       "step_one": {
-        "title": "Create a new cycle",
-        "description": "Press Q to create a Cycle. Name it and set dates—only one cycle per project."
+        "title": "Create a new sprint",
+        "description": "Press Q to create a Sprint. Name it and set dates—only one sprint per project."
       },
       "step_two": {
         "title": "Click “+ ”",
-        "description": "Start by clicking the “+” button. Add new or existing work items directly from the Cycle page."
+        "description": "Start by clicking the “+” button. Add new or existing work items directly from the Sprint page."
       },
       "step_three": {
-        "title": "Cycle summary",
-        "description": "Track cycle progress, team productivity, and priorities—and investigate if things fall behind."
+        "title": "Sprint summary",
+        "description": "Track sprint progress, team productivity, and priorities—and investigate if things fall behind."
       },
       "step_four": {
         "title": "Transfer work items",
-        "description": "After the due date, a cycle auto-completes. Move unfinished work to another cycle."
+        "description": "After the due date, a sprint auto-completes. Move unfinished work to another sprint."
       }
     },
     "module": {
       "step_zero": {
-        "title": "Break your project down into Modules",
-        "description": "Modules are smaller, focused projects that help users group and organize work items within specific time frames."
+        "title": "Break your project down into Epics",
+        "description": "Epics are smaller, focused projects that help users group and organize work items within specific time frames."
       },
       "step_one": {
-        "title": "Create Module",
-        "description": "Modules are smaller, focused projects that help users group and organize work items within specific time frames."
+        "title": "Create Epic",
+        "description": "Epics are smaller, focused projects that help users group and organize work items within specific time frames."
       },
       "step_two": {
         "title": "Click “+ ”",
-        "description": "Start by clicking the “+” button. Add new or existing work items directly from the Module page."
+        "description": "Start by clicking the “+” button. Add new or existing work items directly from the Epic page."
       },
       "step_three": {
-        "title": "Module states",
-        "description": "Modules use these statuses to help users plan and clearly track progress and stage."
+        "title": "Epic states",
+        "description": "Epics use these statuses to help users plan and clearly track progress and stage."
       },
       "step_four": {
-        "title": "Module progress",
-        "description": "Module progress is tracked via completed items, with analytics to monitor performance."
+        "title": "Epic progress",
+        "description": "Epic progress is tracked via completed items, with analytics to monitor performance."
       }
     },
     "page": {
       "step_zero": {
         "title": "Document with AI-powered Pages",
-        "description": "Pages in Plane let you capture, organize, and collaborate on project info—no external tools needed."
+        "description": "Pages in OSIris let you capture, organize, and collaborate on project info—no external tools needed."
       },
       "step_one": {
         "title": "Make page Public or Private",
@@ -95,7 +95,7 @@
     "intake": {
       "step_zero": {
         "title": "Streamline requests with intake",
-        "description": "A Plane-only feature that lets Guests create work items for bugs, requests, or tickets."
+        "description": "A OSIris-only feature that lets Guests create work items for bugs, requests, or tickets."
       },
       "step_one": {
         "title": "Open/closed intake requests",
@@ -113,7 +113,7 @@
     "mcp_connectors": {
       "step_zero": {
         "title": "Stop tab-switching. Connect your world.",
-        "description": "Link GitHub, Slack to track PRs and summarize chats directly in Plane AI."
+        "description": "Link GitHub, Slack to track PRs and summarize chats directly in OSIris AI."
       }
     },
     "navigation": {
@@ -154,7 +154,7 @@
   },
   "get_started": {
     "title": "Hey {name}, welcome aboard!",
-    "description": "Here’s everything you need to kickstart your journey with Plane.",
+    "description": "Here’s everything you need to kickstart your journey with OSIris.",
     "checklist_section": {
       "title": "Get started",
       "description": "Begin your setup and see your ideas come to life faster.",
@@ -172,7 +172,7 @@
           "title": "Create a page"
         },
         "item_5": {
-          "title": "Try Plane AI chat"
+          "title": "Try OSIris AI chat"
         },
         "item_6": {
           "title": "Link Integrations"
@@ -188,8 +188,8 @@
       "more_integrations": "Browse more integrations"
     },
     "switch_to_plane_section": {
-      "title": "Discover why teams switch to Plane",
-      "description": "Compare Plane with the tools you use today and see the difference."
+      "title": "Discover why teams switch to OSIris",
+      "description": "Compare OSIris with the tools you use today and see the difference."
     }
   }
 }

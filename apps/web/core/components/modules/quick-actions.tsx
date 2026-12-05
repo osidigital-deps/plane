@@ -59,7 +59,7 @@ export const ModuleQuickActions = observer(function ModuleQuickActions(props: Pr
       setToast({
         type: TOAST_TYPE.SUCCESS,
         title: "Link Copied!",
-        message: "Module link copied to clipboard.",
+        message: "Epic link copied to clipboard.",
       });
     });
   const handleOpenInNewTab = () => window.open(`/${moduleLink}`, "_blank");
@@ -70,14 +70,14 @@ export const ModuleQuickActions = observer(function ModuleQuickActions(props: Pr
       setToast({
         type: TOAST_TYPE.SUCCESS,
         title: "Restore success",
-        message: "Your module can be found in project modules.",
+        message: "Your epic can be found in project epics.",
       });
       router.push(`/${workspaceSlug}/projects/${projectId}/archives/modules`);
     } catch (_error) {
       setToast({
         type: TOAST_TYPE.ERROR,
         title: "Error!",
-        message: "Module could not be restored. Please try again.",
+        message: "Epic could not be restored. Please try again.",
       });
     }
   };

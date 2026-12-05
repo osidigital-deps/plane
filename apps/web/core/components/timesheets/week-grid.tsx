@@ -437,7 +437,7 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
       {!readOnly && (
         <p className="text-caption-sm-regular text-tertiary">
           Type hours as 1.5, 1:30 or 45m and press Enter or Tab to save. Clear a cell to remove it. Submit the week when
-          it is complete; each work item's lead (or its module's lead) then approves its hours.
+          it is complete; each work item's lead (or its epic's lead) then approves its hours.
         </p>
       )}
     </div>

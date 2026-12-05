@@ -28,14 +28,14 @@ import { useUser } from "@/hooks/store/user";
 export const WORKSPACE_ACTIVE_CYCLES_DETAILS = [
   {
     key: "10000_feet_view",
-    title: "10,000-feet view of all active cycles.",
+    title: "10,000-feet view of all active sprints.",
     description:
       "Zoom out to see running cycles across all your projects at once instead of going from Cycle to Cycle in each project.",
     icon: Folder,
   },
   {
     key: "get_snapshot_of_each_active_cycle",
-    title: "Get a snapshot of each active cycle.",
+    title: "Get a snapshot of each active sprint.",
     description:
       "Track high-level metrics for all active cycles, see their state of progress, and get a sense of scope against deadlines.",
     icon: CircleDashed,
@@ -43,7 +43,7 @@ export const WORKSPACE_ACTIVE_CYCLES_DETAILS = [
   {
     key: "compare_burndowns",
     title: "Compare burndowns.",
-    description: "Monitor how each of your teams are performing with a peek into each cycle’s burndown report.",
+    description: "Monitor how each of your teams are performing with a peek into each sprint’s burndown report.",
     icon: BarChart4,
   },
   {
@@ -55,8 +55,8 @@ export const WORKSPACE_ACTIVE_CYCLES_DETAILS = [
   },
   {
     key: "zoom_into_cycles_that_need_attention",
-    title: "Zoom into cycles that need attention. ",
-    description: "Investigate the state of any cycle that doesn’t conform to expectations in one click.",
+    title: "Zoom into sprints that need attention. ",
+    description: "Investigate the state of any sprint that doesn’t conform to expectations in one click.",
     icon: SearchIcon,
   },
   {
