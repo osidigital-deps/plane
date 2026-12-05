@@ -95,7 +95,7 @@ Where the workspace owns a resource outright, both directions of wrong-scope wri
 | `customer` | `list` · `retrieve` · `create` · `update` · `delete` · `list_workitems` · `manage_workitems` |
 | `customer_property` | `list` · `retrieve` · `create` · `update` · `delete` · `get_values` · `set_values` |
 | `customer_request` | `list` · `retrieve` · `create` · `update` · `delete` |
-| `custom_property` | `list` · `get_values` · `set_values` |
+| `custom_property` | `list` · `get_values` · `set_values` · `create` · `update` · `delete` |
 | `cycle` | `list` · `retrieve` · `create` · `update` · `delete` · `list_workitems` · `manage_workitems` · `transfer_workitems` · `complete` · `archive` · `unarchive` |
 | `get_pql_reference` | *(no action parameter)* |
 | `initiative` | `list` · `retrieve` · `create` · `update` · `delete` · `list_projects` · `add_projects` · `remove_projects` · `list_workitems` · `manage_workitems` |
@@ -114,7 +114,7 @@ Where the workspace owns a resource outright, both directions of wrong-scope wri
 | `team` | `workload` · `team_metrics` · `dora_metrics` |
 | `template` | `list` · `create` · `update` · `delete` |
 | `timesheet` | `log_time` · `workitem_time` · `get_week` · `set_week` · `submit_week` · `withdraw_week` · `review_queue` · `approve` · `reject` · `report` · `summary` · `write_summary` · `list_activities` · `add_activity` · `update_activity` · `remove_activity` · `get_osi_mapping` · `set_osi_mapping` |
-| `workitem` | `list` · `list_archived` · `retrieve` · `retrieve_by_identifier` · `search` · `count` · `create` · `update` · `delete` · `archive` · `manage_assignee` · `manage_label` |
+| `workitem` | `list` · `list_archived` · `retrieve` · `retrieve_by_identifier` · `search` · `count` · `create` · `update` · `delete` · `archive` · `manage_assignee` · `manage_label` · `hold` · `resume` · `move_targets` · `move` |
 | `workitem_activity` | `list` · `retrieve` |
 | `workitem_attachment` | `list` · `read` · `download_url` · `upload_from_url` · `delete` |
 | `workitem_comment` | `list` · `retrieve` · `create` · `update` · `delete` |

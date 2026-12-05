@@ -123,3 +123,54 @@ def test_custom_property_list_and_values(mcp, calls):
 def test_custom_property_set_values_requires_values(mcp, calls):
     result = call(mcp, "custom_property", {"action": "set_values", "project_id": PROJECT, "workitem_id": ITEM})
     assert "values" in str(result) and not calls
+
+
+def test_hold_resume_and_move(mcp, calls):
+    call(mcp, "workitem", {"action": "hold", "project_id": PROJECT, "workitem_id": ITEM, "held_for": "w9"})
+    method, url, body = calls[-1]
+    assert method == "POST" and url.endswith(f"/work-items/{ITEM}/hold/") and body == {"held_for_id": "w9"}
+
+    call(mcp, "workitem", {"action": "resume", "project_id": PROJECT, "workitem_id": ITEM})
+    assert calls[-1][0] == "DELETE" and calls[-1][1].endswith(f"/work-items/{ITEM}/hold/")
+
+    call(mcp, "workitem", {"action": "move_targets", "project_id": PROJECT, "workitem_id": ITEM})
+    assert calls[-1][0] == "GET" and calls[-1][1].endswith(f"/work-items/{ITEM}/move/")
+
+    call(mcp, "workitem", {"action": "move", "project_id": PROJECT, "workitem_id": ITEM, "target_project_id": "p2"})
+    method, url, body = calls[-1]
+    assert method == "POST" and url.endswith(f"/work-items/{ITEM}/move/") and body == {"target_project_id": "p2"}
+
+
+def test_move_needs_a_target(mcp, calls):
+    result = call(mcp, "workitem", {"action": "move", "project_id": PROJECT, "workitem_id": ITEM})
+    assert "target_project_id" in str(result) and not calls
+
+
+def test_custom_property_admin(mcp, calls):
+    options = [{"name": "UI"}, {"name": "API", "color": "#09f"}]
+    call(
+        mcp,
+        "custom_property",
+        {"action": "create", "project_id": PROJECT, "name": "Area", "property_type": "select", "options": options},
+    )
+    method, url, body = calls[-1]
+    assert method == "POST" and url.endswith(f"/projects/{PROJECT}/custom-properties/")
+    assert body == {"name": "Area", "property_type": "select", "options": options}
+
+    call(
+        mcp,
+        "custom_property",
+        {"action": "update", "project_id": PROJECT, "property_id": "p1", "is_required": False},
+    )
+    method, url, body = calls[-1]
+    assert method == "PATCH" and url.endswith("/custom-properties/p1/") and body == {"is_required": False}
+
+    call(mcp, "custom_property", {"action": "delete", "project_id": PROJECT, "property_id": "p1"})
+    assert calls[-1][0] == "DELETE" and calls[-1][1].endswith("/custom-properties/p1/")
+
+
+def test_custom_property_create_checks_the_type(mcp, calls):
+    result = call(
+        mcp, "custom_property", {"action": "create", "project_id": PROJECT, "name": "X", "property_type": "date"}
+    )
+    assert "property_type" in str(result) and not calls

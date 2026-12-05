@@ -127,3 +127,34 @@ class ForkApi(BaseResource):
     def dora_metrics(self, workspace_slug: str, project_id: str, days: int = 0) -> dict[str, Any]:
         params = {"days": days} if days else None
         return self._get(f"{workspace_slug}/projects/{project_id}/dora-metrics", params=params)
+
+    # ---- work item actions and project admin ------------------------------------------------------------------
+    def hold_work_item(self, workspace_slug: str, project_id: str, work_item_id: str, held_for: str = "") -> Any:
+        body = {"held_for_id": held_for} if held_for else {}
+        return self._post(f"{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/hold", body)
+
+    def resume_work_item(self, workspace_slug: str, project_id: str, work_item_id: str) -> Any:
+        url = self._build_url(f"{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/hold")
+        response = self.session.delete(url, headers=self._headers(), timeout=self.config.timeout)
+        return self._handle_response(response)
+
+    def move_targets(self, workspace_slug: str, project_id: str, work_item_id: str, target_project_id: str = "") -> Any:
+        params = {"target_project_id": target_project_id} if target_project_id else None
+        return self._get(f"{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/move", params=params)
+
+    def move_work_item(self, workspace_slug: str, project_id: str, work_item_id: str, target_project_id: str) -> Any:
+        return self._post(
+            f"{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/move",
+            {"target_project_id": target_project_id},
+        )
+
+    def create_custom_property(self, workspace_slug: str, project_id: str, data: dict[str, Any]) -> Any:
+        return self._post(f"{workspace_slug}/projects/{project_id}/custom-properties", data)
+
+    def update_custom_property(
+        self, workspace_slug: str, project_id: str, property_id: str, data: dict[str, Any]
+    ) -> Any:
+        return self._patch(f"{workspace_slug}/projects/{project_id}/custom-properties/{property_id}", data)
+
+    def delete_custom_property(self, workspace_slug: str, project_id: str, property_id: str) -> None:
+        self._delete(f"{workspace_slug}/projects/{project_id}/custom-properties/{property_id}")

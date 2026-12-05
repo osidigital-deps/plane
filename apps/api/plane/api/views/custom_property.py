@@ -20,9 +20,29 @@ from rest_framework.response import Response
 # Module imports
 from plane.app.permissions import ProjectEntityPermission
 from plane.app.serializers import CustomPropertySerializer, IssueTypeSerializer
-from plane.app.views.issue.custom_property import IssueCustomPropertyValueEndpoint, _read_values
+from plane.app.views.issue.custom_property import (
+    CustomPropertyViewSet,
+    IssueCustomPropertyValueEndpoint,
+    _read_values,
+)
+from plane.app.views.issue.type import IssueTypeViewSet
 from plane.db.models import CustomProperty, CustomPropertyValue, Issue, IssueType, Project, ensure_default_issue_type
+from .app_reuse import ApiKeyAccess
 from .base import BaseAPIView
+
+
+class CustomPropertyAdminViewSet(ApiKeyAccess, CustomPropertyViewSet):
+    """The web app's custom property admin (create, update, delete; project admins only) over an API key."""
+
+
+class WorkItemTypeAdminViewSet(ApiKeyAccess, IssueTypeViewSet):
+    """The web app's work item type admin (create, update, delete; project admins only) over an API key."""
+
+
+def _delegate(viewset, action, request, **kwargs):
+    """Hand a write to the app's admin view set, which applies its own validation and admin-only permission."""
+    method = request.method.lower()
+    return viewset.as_view({method: action})(request._request, **kwargs)
 
 
 def _member_filter(request):
@@ -56,6 +76,9 @@ class WorkItemTypeListAPIEndpoint(BaseAPIView):
             ensure_default_issue_type(project)
         return Response(IssueTypeSerializer(self.get_queryset(), many=True).data, status=status.HTTP_200_OK)
 
+    def post(self, request, slug, project_id):
+        return _delegate(WorkItemTypeAdminViewSet, "create", request, slug=slug, project_id=project_id)
+
 
 class WorkItemTypeDetailAPIEndpoint(WorkItemTypeListAPIEndpoint):
     """GET one work item type of a project."""
@@ -65,6 +88,14 @@ class WorkItemTypeDetailAPIEndpoint(WorkItemTypeListAPIEndpoint):
         if issue_type is None:
             return Response({"error": "Work item type not found"}, status=status.HTTP_404_NOT_FOUND)
         return Response(IssueTypeSerializer(issue_type).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, slug, project_id, type_id):
+        return _delegate(
+            WorkItemTypeAdminViewSet, "partial_update", request, slug=slug, project_id=project_id, pk=type_id
+        )
+
+    def delete(self, request, slug, project_id, type_id):
+        return _delegate(WorkItemTypeAdminViewSet, "destroy", request, slug=slug, project_id=project_id, pk=type_id)
 
 
 class CustomPropertyListAPIEndpoint(BaseAPIView):
@@ -87,6 +118,25 @@ class CustomPropertyListAPIEndpoint(BaseAPIView):
         if type_id:
             queryset = queryset.filter(Q(issue_type_id=type_id) | Q(issue_type__isnull=True))
         return Response(CustomPropertySerializer(queryset.distinct(), many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request, slug, project_id):
+        return _delegate(CustomPropertyAdminViewSet, "create", request, slug=slug, project_id=project_id)
+
+
+class CustomPropertyDetailAPIEndpoint(BaseAPIView):
+    """PATCH or DELETE one custom property definition (project admins). Deleting removes its values too."""
+
+    permission_classes = [ProjectEntityPermission]
+
+    def patch(self, request, slug, project_id, property_id):
+        return _delegate(
+            CustomPropertyAdminViewSet, "partial_update", request, slug=slug, project_id=project_id, pk=property_id
+        )
+
+    def delete(self, request, slug, project_id, property_id):
+        return _delegate(
+            CustomPropertyAdminViewSet, "destroy", request, slug=slug, project_id=project_id, pk=property_id
+        )
 
 
 class WorkItemCustomPropertyValueAPIEndpoint(BaseAPIView):

@@ -92,3 +92,6 @@ from .timesheet import (
 )
 
 from .metrics import WorkloadAPIEndpoint, TeamMetricsAPIEndpoint, DoraMetricsAPIEndpoint
+
+from .custom_property import CustomPropertyDetailAPIEndpoint
+from .work_item_actions import WorkItemHoldAPIEndpoint, WorkItemMoveAPIEndpoint

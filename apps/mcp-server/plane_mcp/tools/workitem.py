@@ -28,7 +28,7 @@ from plane.models.work_items import (
 from pydantic import Field
 
 from plane_mcp.client import get_plane_client_context
-from plane_mcp.fork_api import ForkCreateWorkItem, ForkUpdateWorkItem
+from plane_mcp.fork_api import ForkApi, ForkCreateWorkItem, ForkUpdateWorkItem
 from plane_mcp.pql_reference import PQL_FIELD_HINT
 from plane_mcp.toolkit import (
     Action,
@@ -127,6 +127,26 @@ ACTIONS = (
         ("add_label_id", "remove_label_id"),
         note="each takes one id or several; the list is merged, not replaced, and removals apply first",
     ),
+    # OSI fork
+    Action(
+        "hold",
+        ("project_id", "workitem_id"),
+        ("held_for",),
+        note="moves it to the project's On hold state; held_for names the work item it waits on",
+    ),
+    Action("resume", ("project_id", "workitem_id"), note="takes it off hold, back to the state it had before"),
+    Action(
+        "move_targets",
+        ("project_id", "workitem_id"),
+        ("target_project_id",),
+        note="projects you can move it to; with target_project_id, a preview of what the move keeps and drops",
+        read=True,
+    ),
+    Action(
+        "move",
+        ("project_id", "workitem_id", "target_project_id"),
+        note="moves it (with its sub-items) to another project you can edit; it gets a new identifier",
+    ),
 )
 
 GROUP_BY_VALUES = (
@@ -208,6 +228,10 @@ def register(mcp: FastMCP) -> None:
             "archive",
             "manage_assignee",
             "manage_label",
+            "hold",
+            "resume",
+            "move_targets",
+            "move",
         ],
         project_id: str = "",
         workitem_id: str = "",
@@ -249,6 +273,7 @@ def register(mcp: FastMCP) -> None:
         reviewer: str | None = "",
         held_for: str | None = "",
         actual_end_date: str | None = "",
+        target_project_id: str = "",
     ) -> WorkItem | WorkItemDetail | WorkItemSearch | dict[str, Any] | list[Any] | str | None:
         client, workspace_slug = get_plane_client_context()
 
@@ -392,6 +417,18 @@ def register(mcp: FastMCP) -> None:
                 work_item_id=workitem_id,
                 data=ForkUpdateWorkItem(**write_payload()),
             )
+
+        if action in ("hold", "resume", "move_targets", "move"):
+            fork = ForkApi(client)
+            if action == "hold":
+                return fork.hold_work_item(workspace_slug, project_id, workitem_id, held_for=held_for or "")
+            if action == "resume":
+                return fork.resume_work_item(workspace_slug, project_id, workitem_id)
+            if action == "move_targets":
+                return fork.move_targets(workspace_slug, project_id, workitem_id, target_project_id)
+            if not target_project_id:
+                return missing(action, "target_project_id")
+            return fork.move_work_item(workspace_slug, project_id, workitem_id, target_project_id)
 
         if action == "delete":
             client.work_items.delete(workspace_slug=workspace_slug, project_id=project_id, work_item_id=workitem_id)
