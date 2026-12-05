@@ -37,6 +37,7 @@ from plane_mcp.tools import (
     release_label,
     release_tag,
     state,
+    team,
     template,
     timesheet,
     workitem,
@@ -72,6 +73,7 @@ RESOURCES: tuple[ModuleType, ...] = (
     # work_log: upstream's tool targets Plane's commercial worklogs API, which this fork does not have.
     # The fork's time tracking is the `timesheet` tool.
     timesheet,
+    team,
     workitem,
     workitem_activity,
     workitem_attachment,

@@ -110,3 +110,20 @@ class ForkApi(BaseResource):
 
     def set_osi_mapping(self, workspace_slug: str, project_id: str, data: dict[str, Any]) -> dict[str, Any]:
         return self._put(f"{workspace_slug}/projects/{project_id}/timesheets/osi", data)
+
+    # ---- workload and metrics (read-only) ----------------------------------------------------------------------
+    def workload(self, workspace_slug: str, project_ids: list[str] | None = None) -> dict[str, Any]:
+        params = {"projects": ",".join(project_ids)} if project_ids else None
+        return self._get(f"{workspace_slug}/workload", params=params)
+
+    def team_metrics(self, workspace_slug: str, project_id: str, days: int = 0, lead_id: str = "") -> dict[str, Any]:
+        params: dict[str, Any] = {}
+        if days:
+            params["days"] = days
+        if lead_id:
+            params["lead_id"] = lead_id
+        return self._get(f"{workspace_slug}/projects/{project_id}/team-metrics", params=params or None)
+
+    def dora_metrics(self, workspace_slug: str, project_id: str, days: int = 0) -> dict[str, Any]:
+        params = {"days": days} if days else None
+        return self._get(f"{workspace_slug}/projects/{project_id}/dora-metrics", params=params)

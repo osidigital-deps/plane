@@ -7,7 +7,7 @@ work items, cycles, modules, releases, customers and more.
 Built on [FastMCP](https://github.com/jlowin/fastmcp) and the official
 [`plane-sdk`](https://pypi.org/project/plane-sdk/).
 
-- **31 tools**, one per Plane resource, covering 224 operations (OSI fork: adds `custom_property` and `timesheet`, the fork's work item fields, and drops `work_log`; see `VENDORED.md`)
+- **32 tools**, one per Plane resource, covering 227 operations (OSI fork: adds `custom_property`, `timesheet` and `team`, the fork's work item fields, and drops `work_log`; see `VENDORED.md`)
 - **Local or remote** — stdio, streamable HTTP, SSE
 - **OAuth or API key** authentication
 

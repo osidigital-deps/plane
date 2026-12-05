@@ -10,8 +10,6 @@ throttle applies, so the web app and API-key clients such as the Plane MCP serve
 who may log, submit, review and report, and what each response contains.
 """
 
-from plane.api.middleware.api_authentication import APIKeyAuthentication
-from plane.api.rate_limit import ApiKeyRateThrottle
 from plane.app.views.timesheet import (
     IssueWorkLogEndpoint,
     TimesheetActivityEndpoint,
@@ -23,14 +21,7 @@ from plane.app.views.timesheet import (
     TimesheetWeekEndpoint,
 )
 
-
-class ApiKeyAccess:
-    """Identify the caller by API key and apply the public API's rate limit."""
-
-    authentication_classes = [APIKeyAuthentication]
-
-    def get_throttles(self):
-        return [ApiKeyRateThrottle()]
+from .app_reuse import ApiKeyAccess
 
 
 class TimesheetWeekAPIEndpoint(ApiKeyAccess, TimesheetWeekEndpoint):
