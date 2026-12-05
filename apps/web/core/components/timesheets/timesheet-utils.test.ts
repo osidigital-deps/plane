@@ -12,6 +12,7 @@ import {
   isWeekendIso,
   mondayOf,
   parseDuration,
+  summaryAsText,
   todayIso,
 } from "./timesheet-utils";
 
@@ -55,5 +56,27 @@ describe("weeks", () => {
     expect(isWeekendIso("2026-12-05")).toBe(true);
     expect(isWeekendIso("2026-12-04")).toBe(false);
     expect(todayIso(new Date(2026, 11, 4, 23, 30))).toBe("2026-12-04");
+  });
+});
+
+describe("summaryAsText", () => {
+  it("lists each OSI row with its days that have hours", () => {
+    const summary = {
+      days: ["2026-11-30", "2026-12-01"],
+      rows: [
+        {
+          key: "OSI_DE Practice :: PreSales",
+          osi_project: "OSI_DE Practice",
+          osi_task: "PreSales",
+          minutes: 270,
+          days: { "2026-11-30": { minutes: 270 } },
+        },
+      ],
+    };
+    const text = summaryAsText(summary, (row, day) => `${row} on ${day}`);
+    expect(text.split("\n")).toEqual([
+      "OSI_DE Practice / PreSales (4.5h)",
+      expect.stringMatching(/30.* - 4\.5h - OSI_DE Practice :: PreSales on 2026-11-30$/),
+    ]);
   });
 });

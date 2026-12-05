@@ -150,9 +150,11 @@ from .issue.move import IssueMoveEndpoint
 from .timesheet import (
     IssueWorkLogEndpoint,
     TimesheetActivityEndpoint,
+    TimesheetProjectSettingEndpoint,
     TimesheetReportEndpoint,
     TimesheetReviewEndpoint,
     TimesheetSubmitEndpoint,
+    TimesheetSummaryEndpoint,
     TimesheetWeekEndpoint,
 )
 from .workload import WorkloadEndpoint

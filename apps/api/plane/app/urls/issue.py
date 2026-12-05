@@ -28,6 +28,7 @@ from plane.app.views import (
     IssueMoveEndpoint,
     IssueWorkLogEndpoint,
     TimesheetActivityEndpoint,
+    TimesheetProjectSettingEndpoint,
     CustomPropertyViewSet,
     IssueCustomPropertyValueEndpoint,
     ProjectCustomPropertyValuesEndpoint,
@@ -360,5 +361,10 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/timesheets/activities/<uuid:pk>/",
         TimesheetActivityEndpoint.as_view(),
         name="project-timesheet-activity",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/timesheets/osi/",
+        TimesheetProjectSettingEndpoint.as_view(),
+        name="project-timesheet-osi",
     ),
 ]

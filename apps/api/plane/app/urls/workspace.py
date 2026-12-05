@@ -38,6 +38,7 @@ from plane.app.views import (
     WorkspaceUserPreferenceViewSet,
     WorkloadEndpoint,
     TimesheetReportEndpoint,
+    TimesheetSummaryEndpoint,
     TimesheetReviewEndpoint,
     TimesheetSubmitEndpoint,
     TimesheetWeekEndpoint,
@@ -287,5 +288,10 @@ urlpatterns = [
         "workspaces/<str:slug>/timesheets/report/",
         TimesheetReportEndpoint.as_view(),
         name="workspace-timesheet-report",
+    ),
+    path(
+        "workspaces/<str:slug>/timesheets/summary/",
+        TimesheetSummaryEndpoint.as_view(),
+        name="workspace-timesheet-summary",
     ),
 ]

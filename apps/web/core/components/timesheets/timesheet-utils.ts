@@ -84,3 +84,28 @@ export const isWeekendIso = (iso: string): boolean => {
   const weekday = new Date(`${iso}T00:00:00Z`).getUTCDay();
   return weekday === 0 || weekday === 6;
 };
+
+type TSummaryLike = {
+  days: string[];
+  rows: {
+    key: string;
+    osi_project: string;
+    osi_task: string;
+    minutes: number;
+    days: Record<string, { minutes: number }>;
+  }[];
+};
+
+/** The whole week as plain text, row by row, for pasting somewhere in one go. `noteOf` gives each day's note
+ * (as edited on the page). */
+export const summaryAsText = (summary: TSummaryLike, noteOf: (rowKey: string, day: string) => string): string =>
+  summary.rows
+    .map((row) =>
+      [
+        `${row.osi_project} / ${row.osi_task} (${formatHours(row.minutes, "0")}h)`,
+        ...summary.days
+          .filter((day) => row.days[day]?.minutes)
+          .map((day) => `${dayLabel(day)} - ${formatHours(row.days[day].minutes)}h - ${noteOf(row.key, day)}`),
+      ].join("\n")
+    )
+    .join("\n\n");

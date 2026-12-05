@@ -167,3 +167,55 @@ class TimesheetItemApproval(ProjectBaseModel):
 
     def __str__(self):
         return f"{self.week_id} {self.issue_id} {self.status}"
+
+
+class TimesheetProjectSetting(ProjectBaseModel):
+    """How a project's hours are booked in OSI's own timesheet tool: the OSI project they go to (blank: the
+    workspace default, e.g. OSI_DE Practice for presales) and, optionally, one OSI task for all of them
+    (blank: taken from each entry's activity)."""
+
+    osi_project = models.CharField(max_length=255, blank=True, default="")
+    osi_task = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        verbose_name = "Timesheet Project Setting"
+        verbose_name_plural = "Timesheet Project Settings"
+        db_table = "timesheet_project_settings"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project"],
+                condition=Q(deleted_at__isnull=True),
+                name="timesheet_project_setting_unique_project",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.project_id} {self.osi_project or '-'} {self.osi_task or '-'}"
+
+
+class TimesheetWeekSummary(WorkspaceBaseModel):
+    """The AI-written notes of a person's week, kept so the page doesn't ask again on every visit.
+    `fingerprint` is a hash of the hours and work done they were written from: when it no longer matches,
+    the notes are out of date and can be written again."""
+
+    member = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="timesheet_summaries")
+    week_start = models.DateField(help_text="Monday of the week")
+    fingerprint = models.CharField(max_length=64)
+    # "<row key>|<YYYY-MM-DD>" -> note
+    notes = models.JSONField(default=dict)
+    model = models.CharField(max_length=64, blank=True, default="")
+
+    class Meta:
+        verbose_name = "Timesheet Week Summary"
+        verbose_name_plural = "Timesheet Week Summaries"
+        db_table = "timesheet_week_summaries"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "member", "week_start"],
+                condition=Q(deleted_at__isnull=True),
+                name="timesheet_week_summary_unique_workspace_member_week",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.member_id} {self.week_start}"

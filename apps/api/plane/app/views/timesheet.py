@@ -12,6 +12,7 @@ everything (their own weeks are approved on submit). Reports cover the projects 
 """
 
 # Python imports
+import os
 import uuid
 from collections import defaultdict
 from datetime import timedelta
@@ -34,11 +35,20 @@ from plane.db.models import (
     IssueWorkLog,
     TimesheetActivity,
     TimesheetItemApproval,
+    TimesheetProjectSetting,
     TimesheetWeek,
+    TimesheetWeekSummary,
     Workspace,
     WorkspaceMember,
 )
 from plane.db.models.timesheet import MINUTES_PER_DAY, PRESALES_ACTIVITIES
+from plane.utils.timesheet_summary import (
+    DEFAULT_OSI_PROJECT,
+    build_week,
+    fallback_notes,
+    fingerprint,
+    write_notes,
+)
 from plane.utils.timesheets import (
     ADMIN_ROLE,
     MEMBER_ROLE,
@@ -804,3 +814,126 @@ __all__ = [
     "TimesheetActivityEndpoint",
     "IssueWorkLogEndpoint",
 ]
+
+
+def _summary_payload(rows, notes, *, written_by, stale, generated_at, monday):
+    """The week as OSI rows, each day with its hours, note and the work items behind it."""
+    friday = (monday + timedelta(days=4)).isoformat()
+    return {
+        "week_start": monday.isoformat(),
+        "days": [(monday + timedelta(days=i)).isoformat() for i in range(7)],
+        # ready once Friday has hours, or the week is over
+        "ready": any(friday in row["days"] for row in rows) or timezone.localdate() > monday + timedelta(days=4),
+        "ai_available": bool(os.environ.get("ANTHROPIC_API_KEY")),
+        "written_by": written_by,
+        "stale": stale,
+        "generated_at": generated_at,
+        "default_osi_project": DEFAULT_OSI_PROJECT,
+        "rows": [
+            {
+                "key": row["key"],
+                "osi_project": row["osi_project"],
+                "osi_task": row["osi_task"],
+                "minutes": row["minutes"],
+                "days": {
+                    day: {
+                        "minutes": entry["minutes"],
+                        "note": notes.get(f"{row['key']}|{day}", ""),
+                        "items": [
+                            {key: item[key] for key in ("identifier", "name", "project", "activity", "minutes")}
+                            for item in entry["items"]
+                        ],
+                    }
+                    for day, entry in row["days"].items()
+                },
+            }
+            for row in rows
+        ],
+    }
+
+
+class TimesheetSummaryEndpoint(BaseAPIView):
+    """
+    GET  ?week=YYYY-MM-DD  -> your week as OSI timesheet rows, with the notes written last time (or plain
+                              ones listing the work items, until they are written)
+    POST {week}            -> write the notes with Claude
+    """
+
+    def _rows(self, request, slug):
+        workspace = Workspace.objects.get(slug=slug)
+        source = request.query_params.get("week") if request.method == "GET" else request.data.get("week")
+        monday = week_start(parse_day(source, timezone.localdate()))
+        rows = build_week(workspace.id, request.user.id, monday)
+        return workspace, monday, rows
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        workspace, monday, rows = self._rows(request, slug)
+        cached = TimesheetWeekSummary.objects.filter(
+            workspace_id=workspace.id, member_id=request.user.id, week_start=monday
+        ).first()
+        current = cached is not None and cached.fingerprint == fingerprint(rows)
+        return Response(
+            _summary_payload(
+                rows,
+                cached.notes if current else fallback_notes(rows),
+                written_by=cached.model if current else "",
+                stale=cached is not None and not current,
+                generated_at=cached.updated_at if cached else None,
+                monday=monday,
+            ),
+            status=status.HTTP_200_OK,
+        )
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        workspace, monday, rows = self._rows(request, slug)
+        if not rows:
+            return Response({"error": "No hours logged this week"}, status=status.HTTP_400_BAD_REQUEST)
+        notes, model = write_notes(rows)
+        generated_at = None
+        if model:
+            cached, _ = TimesheetWeekSummary.objects.update_or_create(
+                workspace_id=workspace.id,
+                member_id=request.user.id,
+                week_start=monday,
+                defaults={"fingerprint": fingerprint(rows), "notes": notes, "model": model},
+            )
+            generated_at = cached.updated_at
+        return Response(
+            _summary_payload(rows, notes, written_by=model, stale=False, generated_at=generated_at, monday=monday),
+            status=status.HTTP_200_OK if model else status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+
+class TimesheetProjectSettingEndpoint(BaseAPIView):
+    """
+    GET                         -> where the project's hours go in OSI's timesheet tool
+    PUT {osi_project, osi_task} -> change it (project admins); blank means the default
+    """
+
+    permission_classes = [ProjectEntityPermission]
+
+    def _payload(self, project_id):
+        setting = TimesheetProjectSetting.objects.filter(project_id=project_id).first()
+        return {
+            "osi_project": setting.osi_project if setting else "",
+            "osi_task": setting.osi_task if setting else "",
+            "default_osi_project": DEFAULT_OSI_PROJECT,
+        }
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def get(self, request, slug, project_id):
+        return Response(self._payload(project_id), status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN])
+    def put(self, request, slug, project_id):
+        values = {field: str(request.data.get(field) or "").strip()[:255] for field in ("osi_project", "osi_task")}
+        setting = TimesheetProjectSetting.objects.filter(project_id=project_id).first()
+        if setting is None:
+            TimesheetProjectSetting.objects.create(project_id=project_id, **values)
+        else:
+            for field, value in values.items():
+                setattr(setting, field, value)
+            setting.save()
+        return Response(self._payload(project_id), status=status.HTTP_200_OK)

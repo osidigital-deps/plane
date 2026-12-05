@@ -101,6 +101,32 @@ sed -i -E \
 [[ $(current_tag backend) == "$TAG" && $(current_tag frontend) == "$TAG" ]] ||
   { step "could not rewrite image lines in $COMPOSE"; cp -p "$COMPOSE_BACKUP" "$COMPOSE"; exit 1; }
 
+# ------------------------------------------------- 3b. secrets from SSM
+# The Anthropic API key for the AI weekly timesheet summary is kept in SSM Parameter Store
+# (/plane/anthropic-api-key, SecureString), never in git or in the SSM command. The new backend image reads
+# it with boto3 under the instance role (AmazonSSMManagedInstanceCore allows ssm:GetParameter), and it
+# reaches the app containers through .env and the compose file's app-env block. Never fails the deploy:
+# without a key the summary page writes plain notes.
+ENV_FILE=$PLANE_DIR/.env
+KEY=$(docker run --rm --network host --entrypoint python "plane-backend:$TAG" -c '
+import boto3
+ssm = boto3.client("ssm", region_name="ap-south-2")
+print(ssm.get_parameter(Name="/plane/anthropic-api-key", WithDecryption=True)["Parameter"]["Value"])
+' 2>/dev/null || true)
+if [[ $KEY == sk-ant-* ]]; then
+  TMP_ENV=$(mktemp)
+  grep -v '^ANTHROPIC_API_KEY=' "$ENV_FILE" >"$TMP_ENV" || true
+  printf 'ANTHROPIC_API_KEY=%s\n' "$KEY" >>"$TMP_ENV"
+  install -m 600 "$TMP_ENV" "$ENV_FILE"
+  rm -f "$TMP_ENV"
+  step "Anthropic API key loaded from SSM"
+else
+  step "no Anthropic API key at /plane/anthropic-api-key; AI summaries will write plain notes"
+fi
+unset KEY
+grep -q '^ *ANTHROPIC_API_KEY:' "$COMPOSE" ||
+  sed -i -E 's/^( *)LLM_BASE_URL: (.*)$/&\n\1ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}/' "$COMPOSE"
+
 rollback() {
   step "ROLLING BACK to backend $PREV_BACKEND, frontend $PREV_FRONTEND"
   cp -p "$COMPOSE_BACKUP" "$COMPOSE"

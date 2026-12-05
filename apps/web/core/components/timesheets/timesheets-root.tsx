@@ -15,11 +15,13 @@ import { useUserPermissions } from "@/hooks/store/user";
 // local
 import { TimesheetActivities } from "./timesheet-activities";
 import { TimesheetApprovals } from "./timesheet-approvals";
+import { TimesheetOsiSetting } from "./timesheet-osi-setting";
 import { TimesheetReport } from "./timesheet-report";
+import { TimesheetSummary } from "./timesheet-summary";
 import { mondayOf, todayIso } from "./timesheet-utils";
 import { TimesheetWeekGrid } from "./week-grid";
 
-type TTab = "week" | "reports" | "approvals" | "activities";
+type TTab = "week" | "summary" | "reports" | "approvals" | "activities";
 
 /** Without a project this is the workspace timesheet; with one, the same views narrowed to that project. */
 type Props = { workspaceSlug: string; projectId?: string };
@@ -51,6 +53,8 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
   const seesEveryone = projectId ? isProjectAdmin : isWorkspaceAdmin;
   const tabs: { key: TTab; label: string }[] = [
     { key: "week", label: "My week" },
+    // the whole week, for OSI One: only on the workspace timesheet, since a week spans every project
+    ...(projectId ? [] : [{ key: "summary" as const, label: "AI weekly summary" }]),
     { key: "reports", label: seesEveryone ? "Reports" : "My hours" },
     // leads approve hours on their work items, so everyone gets the tab
     { key: "approvals", label: "Approvals" },
@@ -59,7 +63,7 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
 
   return (
     <div className="flex flex-col gap-4 px-page-x py-4">
-      <div className="flex items-center gap-1 border-b border-subtle" role="tablist">
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-subtle" role="tablist">
         {tabs.map((item) => (
           <button
             key={item.key}
@@ -67,7 +71,7 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
             role="tab"
             aria-selected={tab === item.key}
             onClick={() => setTab(item.key)}
-            className={`-mb-px border-b-2 px-3 py-2 text-body-sm-medium ${
+            className={`-mb-px border-b-2 px-3 py-2 text-body-sm-medium whitespace-nowrap ${
               tab === item.key
                 ? "border-accent-primary text-primary"
                 : "border-transparent text-secondary hover:text-primary"
@@ -93,6 +97,9 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
       {tab === "week" && (
         <TimesheetWeekGrid workspaceSlug={workspaceSlug} projectId={projectId} week={week} onWeekChange={setWeek} />
       )}
+      {tab === "summary" && !projectId && (
+        <TimesheetSummary workspaceSlug={workspaceSlug} week={week} onWeekChange={setWeek} />
+      )}
       {tab === "reports" && <TimesheetReport workspaceSlug={workspaceSlug} projectId={projectId} />}
       {tab === "approvals" && <TimesheetApprovals workspaceSlug={workspaceSlug} projectId={projectId} />}
       {tab === "activities" && !projectId && shownActivityProject && (
@@ -115,6 +122,12 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
               ))}
             </CustomSelect>
           </div>
+          <TimesheetOsiSetting
+            key={`osi_${shownActivityProject}`}
+            workspaceSlug={workspaceSlug}
+            projectId={shownActivityProject}
+            isAdmin
+          />
           <TimesheetActivities
             key={shownActivityProject}
             workspaceSlug={workspaceSlug}
@@ -124,7 +137,10 @@ export const TimesheetsRoot = observer(function TimesheetsRoot(props: Props) {
         </div>
       )}
       {tab === "activities" && projectId && (
-        <TimesheetActivities workspaceSlug={workspaceSlug} projectId={projectId} isAdmin={isProjectAdmin} />
+        <div className="flex flex-col gap-3">
+          <TimesheetOsiSetting workspaceSlug={workspaceSlug} projectId={projectId} isAdmin={isProjectAdmin} />
+          <TimesheetActivities workspaceSlug={workspaceSlug} projectId={projectId} isAdmin={isProjectAdmin} />
+        </div>
       )}
     </div>
   );

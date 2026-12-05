@@ -143,6 +143,40 @@ export type TWorkLogs = {
   logs: { id: string; member_id: string; day: string; minutes: number; note: string; activity: string | null }[];
 };
 
+/** One day of a summary row: hours, the note for OSI's tool, and the work items behind them. */
+export type TSummaryDay = {
+  minutes: number;
+  note: string;
+  items: { identifier: string; name: string; project: string; activity: string; minutes: number }[];
+};
+
+/** A row of OSI's own timesheet tool: an OSI project and task, with hours and a note per day. */
+export type TSummaryRow = {
+  key: string;
+  osi_project: string;
+  osi_task: string;
+  minutes: number;
+  days: Record<string, TSummaryDay>;
+};
+
+export type TWeekSummary = {
+  week_start: string;
+  days: string[];
+  /** Friday has hours, or the week is over */
+  ready: boolean;
+  ai_available: boolean;
+  /** the model that wrote the notes; empty while they are the plain lists of work items */
+  written_by: string;
+  /** notes were written, but the hours or work changed since */
+  stale: boolean;
+  generated_at: string | null;
+  default_osi_project: string;
+  rows: TSummaryRow[];
+};
+
+/** Where a project's hours go in OSI's tool; blank means the default. */
+export type TOsiSetting = { osi_project: string; osi_task: string; default_osi_project: string };
+
 const unwrap = <T>(promise: Promise<{ data?: T } | undefined>): Promise<T> =>
   promise
     .then((response) => response?.data as T)
@@ -222,6 +256,27 @@ export class TimesheetService extends APIService {
         params: { from, to, ...(options.memberId ? { member: options.memberId } : {}), ...scoped(options.projectId) },
       })
     );
+  }
+
+  getSummary(workspaceSlug: string, week: string): Promise<TWeekSummary> {
+    return unwrap(this.get(`${this.ws(workspaceSlug)}/summary/`, { params: { week } }));
+  }
+
+  /** Has Claude write the notes; rejects with the plain summary when it can't. */
+  writeSummary(workspaceSlug: string, week: string): Promise<TWeekSummary> {
+    return unwrap(this.post(`${this.ws(workspaceSlug)}/summary/`, { week }));
+  }
+
+  getOsiSetting(workspaceSlug: string, projectId: string): Promise<TOsiSetting> {
+    return unwrap(this.get(`${this.base(workspaceSlug, projectId)}/timesheets/osi/`));
+  }
+
+  saveOsiSetting(
+    workspaceSlug: string,
+    projectId: string,
+    data: Pick<TOsiSetting, "osi_project" | "osi_task">
+  ): Promise<TOsiSetting> {
+    return unwrap(this.put(`${this.base(workspaceSlug, projectId)}/timesheets/osi/`, data));
   }
 
   getActivities(workspaceSlug: string, projectId: string): Promise<TActivity[]> {
