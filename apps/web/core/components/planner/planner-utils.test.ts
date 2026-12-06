@@ -30,6 +30,7 @@ import {
   matchesReviewerFilter,
   matchesPeople,
   meFirst,
+  parentIdsOf,
   peopleOf,
   sortKeys,
   priorityTint,
@@ -539,5 +540,18 @@ describe("sort", () => {
 
   it("mine first by default", () => {
     expect(order("mine")).toEqual(["low-mine", "urgent-mine", "urgent-amy", "none"]);
+  });
+});
+
+describe("epics", () => {
+  it("are the work items with sub-items here", () => {
+    const issues = [
+      { id: "epic", parent_id: null },
+      { id: "task", parent_id: "epic" },
+      { id: "sub", parent_id: "task" },
+      { id: "loose", parent_id: "elsewhere" },
+      { id: "plain", parent_id: null },
+    ];
+    expect(parentIdsOf(issues)).toEqual(new Set(["epic", "task"]));
   });
 });

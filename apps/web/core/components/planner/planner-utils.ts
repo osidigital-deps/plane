@@ -99,6 +99,12 @@ export const isOnHoldName = (name: string | undefined | null): boolean =>
  * The top-level work item ("epic") each work item belongs to: a parent maps to itself, its sub-items
  * (at any depth) to it. Work items with no parent and no sub-items are left out.
  */
+/** Work items that have sub-items here (epics): headers when grouping by parent, left out of every other view. */
+export const parentIdsOf = (issues: Pick<TPlannerIssue, "id" | "parent_id">[]): Set<string> => {
+  const ids = new Set(issues.map((issue) => issue.id));
+  return new Set(issues.map((issue) => issue.parent_id).filter((id): id is string => !!id && ids.has(id)));
+};
+
 export const epicRoots = (issues: Pick<TPlannerIssue, "id" | "parent_id">[]): Map<string, string> => {
   const parentOf = new Map(issues.map((issue) => [issue.id, issue.parent_id ?? null]));
   const roots = new Map<string, string>();

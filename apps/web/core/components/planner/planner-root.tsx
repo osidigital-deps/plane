@@ -64,6 +64,7 @@ import {
   SORTS,
   sortKeys,
   matchesPeople,
+  parentIdsOf,
   meFirst,
   priorityTint,
   matchesReviewerFilter,
@@ -367,9 +368,13 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   const today = todayDay();
   const pxPerDay = ZOOMS[prefs.zoom];
 
+  // epics (work items with sub-items) only show when grouping by parent, as the headers their tickets sit under
+  const parentIds = useMemo(() => parentIdsOf(issues ?? []), [issues]);
+  const groupsByParent = prefs.levels.includes("parent");
   const visibleIssues = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return (issues ?? []).filter((issue) => {
+      if (!groupsByParent && parentIds.has(issue.id)) return false;
       if (leadFilter && issue.lead_id !== leadFilter) return false;
       if (!matchesPeople(issue, people)) return false;
       if (!matchesReviewerFilter(issue, reviewerFilter, currentUser?.id)) return false;
@@ -383,6 +388,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     });
   }, [
     issues,
+    groupsByParent,
+    parentIds,
     leadFilter,
     people,
     reviewerFilter,
@@ -957,6 +964,12 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
         <span>
           {totals.count} work items · <span className="text-danger-primary">{totals.late} late</span> ·{" "}
           <span style={{ color: BAR_STYLE.on_hold.fill }}>{totals.onHold} on hold</span>
+          {!groupsByParent && parentIds.size > 0 && (
+            <span title="Epics are work items with sub-items. Group by Parent to see each one with its tickets under it.">
+              {" "}
+              · {parentIds.size} {parentIds.size === 1 ? "epic" : "epics"} hidden
+            </span>
+          )}
         </span>
         {prefs.showPriority && (
           <span className="hidden items-center gap-2 md:flex">
