@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
-import { ChevronLeft, ChevronRight, Layers, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Layers, Plus, X } from "lucide-react";
 import { Button } from "@plane/propel/button";
 import { TOAST_TYPE, setToast } from "@plane/propel/toast";
 import { CustomSearchSelect, CustomSelect } from "@plane/ui";
@@ -76,7 +76,29 @@ type TRow = TWorkItemRef & {
   minutes: number;
   approval?: TWeekRow["approval"];
   approvers?: string[];
+  /** put in the grid because the person moved it from one state to another this week; no hours yet */
+  suggested?: boolean;
 };
+
+type TCandidate = TWeek["candidates"][number];
+
+/** A work item in the "Add work item" picker, with its state when that says something. */
+const toOption = (item: TCandidate) => ({
+  value: item.id,
+  query: `${item.identifier} ${item.name} ${item.epic?.name ?? ""}`,
+  content: (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="flex-shrink-0 text-tertiary">{item.identifier}</span>
+      <span className="truncate">{item.name}</span>
+      {item.state_group === "completed" ? (
+        <span className="flex-shrink-0 text-11 text-success-primary">Done</span>
+      ) : item.state_group === "started" ? (
+        <span className="flex-shrink-0 text-11 text-accent-primary">In progress</span>
+      ) : null}
+      {!item.mine && <span className="flex-shrink-0 text-11 text-placeholder">not yours</span>}
+    </span>
+  ),
+});
 
 export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Props) {
   const { workspaceSlug, projectId, memberId, week, onWeekChange } = props;
@@ -90,8 +112,11 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
   const [added, setAdded] = useState<TRow[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  // suggested work items taken off the grid this session
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   useEffect(() => {
     setAdded([]);
+    setDismissed(new Set());
     setDrafts({});
   }, [week, memberId]);
 
@@ -99,8 +124,34 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
   const rows: TRow[] = useMemo(() => {
     const logged = data?.rows ?? [];
     const keys = new Set(logged.map(rowKey));
-    return [...logged, ...added.filter((row) => !keys.has(rowKey(row)))];
-  }, [data, added]);
+    const extra = added.filter((row) => !keys.has(rowKey(row)));
+    // work items the person moved along this week start in the grid, without hours, until dismissed
+    const present = new Set([...logged, ...extra].map((row) => row.id));
+    const editable = !memberId && data && data.status !== "submitted" && data.status !== "approved";
+    const suggested: TRow[] = editable
+      ? (data?.candidates ?? [])
+          .filter((item) => item.moved && !present.has(item.id) && !dismissed.has(item.id))
+          .map(
+            (item): TRow => ({
+              id: item.id,
+              identifier: item.identifier,
+              name: item.name,
+              project_id: item.project_id,
+              epic: item.epic,
+              activity_id: null,
+              activity_name: null,
+              entries: {},
+              minutes: 0,
+              suggested: true,
+            })
+          )
+      : [];
+    return [...logged, ...extra, ...suggested];
+  }, [data, added, dismissed, memberId]);
+  const removeRow = (row: TRow) => {
+    if (row.suggested) setDismissed((current) => new Set(current).add(row.id));
+    else setAdded((current) => current.filter((item) => item !== row));
+  };
   const activitiesOf = (projectOfRow: string): TActivityOption[] => data?.activities?.[projectOfRow] ?? [];
   /** a row still waiting for its activity can't take hours yet */
   const needsActivity = (row: TRow) => !row.activity_id && activitiesOf(row.project_id).length > 0;
@@ -164,19 +215,15 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
   );
   const setRowActivity = (row: TRow, activity: TActivityOption) =>
     setAdded((current) =>
-      current.map((item) => (item === row ? { ...item, activity_id: activity.id, activity_name: activity.name } : item))
+      row.suggested
+        ? [...current, { ...row, suggested: false, activity_id: activity.id, activity_name: activity.name }]
+        : current.map((item) =>
+            item === row ? { ...item, activity_id: activity.id, activity_name: activity.name } : item
+          )
     );
-  const options = candidates.map((item) => ({
-    value: item.id,
-    query: `${item.identifier} ${item.name} ${item.epic?.name ?? ""}`,
-    content: (
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="text-tertiary">{item.identifier}</span>
-        <span className="truncate">{item.name}</span>
-        {item.mine && <span className="text-11 text-accent-primary">yours</span>}
-      </span>
-    ),
-  }));
+  // the picker lists your work in play this week; typing searches all of yours, Done included, then the rest
+  const options = candidates.map(toOption);
+  const defaultOptions = candidates.filter((item) => item.mine && item.this_week).map(toOption);
 
   const status = data?.status ?? "draft";
   const today = todayIso();
@@ -286,17 +333,40 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
             {rows.map((row) => (
               <tr key={rowKey(row)} className="border-t border-subtle">
                 <td className="max-w-[320px] px-3 py-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPeekIssue({ workspaceSlug, projectId: row.project_id, issueId: row.id, isArchived: false })
-                    }
-                    className="flex w-full min-w-0 items-center gap-1.5 text-left hover:underline"
-                    title={row.name}
-                  >
-                    <span className="flex-shrink-0 text-tertiary">{row.identifier}</span>
-                    <span className="truncate text-primary">{row.name}</span>
-                  </button>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPeekIssue({ workspaceSlug, projectId: row.project_id, issueId: row.id, isArchived: false })
+                      }
+                      className="flex w-full min-w-0 items-center gap-1.5 text-left hover:underline"
+                      title={row.name}
+                    >
+                      <span className="flex-shrink-0 text-tertiary">{row.identifier}</span>
+                      <span className="truncate text-primary">{row.name}</span>
+                    </button>
+                    {!readOnly && row.minutes === 0 && !row.approval && (
+                      <span className="flex flex-shrink-0 items-center gap-1">
+                        {row.suggested && (
+                          <span
+                            className="text-11 text-tertiary"
+                            title="You moved this work item along this week. Add hours or take it off."
+                          >
+                            suggested
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Take ${row.identifier} off the week`}
+                          title="Take it off the week"
+                          onClick={() => removeRow(row)}
+                          className="rounded-sm p-0.5 text-tertiary hover:bg-layer-1 hover:text-primary"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
                   <div className="flex min-w-0 items-center gap-2 text-caption-sm-regular text-tertiary">
                     {row.activity_name && !needsActivity(row) && (
                       <span className="flex-shrink-0 rounded-sm bg-layer-2 px-1 py-px text-secondary">
@@ -404,6 +474,8 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
                         ]);
                     }}
                     options={options}
+                    defaultOptions={defaultOptions}
+                    defaultMessage="Nothing of yours in play this week. Type to search all your work items."
                     label={
                       <span className="flex items-center gap-1 text-accent-primary">
                         <Plus className="size-3.5" /> Add work item

@@ -53,7 +53,17 @@ export type TWeek = {
   reviewed_at: string | null;
   review_note: string;
   rows: TWeekRow[];
-  candidates: (TWorkItemRef & { project_id: string; epic: TWorkItemRef | null; mine: boolean })[];
+  candidates: (TWorkItemRef & {
+    project_id: string;
+    epic: TWorkItemRef | null;
+    /** the person is its assignee or lead */
+    mine: boolean;
+    /** in progress, finished in the week, planned across it, or changed by the person during it */
+    this_week: boolean;
+    /** the person moved it from one state to another during the week */
+    moved: boolean;
+    state_group: string | null;
+  })[];
   /** project id -> the activities to pick from; a project without any needs none */
   activities: Record<string, TActivityOption[]>;
   day_totals: Record<string, number>;

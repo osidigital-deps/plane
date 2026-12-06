@@ -35,6 +35,8 @@ export function CustomSearchSelect(props: ICustomSearchSelectProps) {
     noChevron = false,
     onChange,
     options,
+    defaultOptions,
+    defaultMessage,
     onOpen,
     onClose,
     optionsClassName = "",
@@ -56,7 +58,9 @@ export function CustomSearchSelect(props: ICustomSearchSelectProps) {
   });
 
   const filteredOptions =
-    query === "" ? options : options?.filter((option) => option.query.toLowerCase().includes(query.toLowerCase()));
+    query === ""
+      ? (defaultOptions ?? options)
+      : options?.filter((option) => option.query.toLowerCase().includes(query.toLowerCase()));
 
   const comboboxProps: any = {
     value,
@@ -74,7 +78,7 @@ export function CustomSearchSelect(props: ICustomSearchSelectProps) {
 
   const closeDropdown = () => {
     setIsOpen(false);
-    onClose && onClose();
+    onClose?.();
   };
 
   const handleKeyDown = useDropdownKeyDown(openDropdown, closeDropdown, isOpen);
@@ -86,6 +90,8 @@ export function CustomSearchSelect(props: ICustomSearchSelectProps) {
   };
 
   return (
+    // the keyboard handler drives the combobox inside; the wrapper itself is not a control
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
     <Combobox
       as="div"
       ref={dropdownRef}
@@ -213,7 +219,9 @@ export function CustomSearchSelect(props: ICustomSearchSelectProps) {
                             </Combobox.Option>
                           ))
                         ) : (
-                          <p className="px-1.5 py-1 text-placeholder italic">{noResultsMessage}</p>
+                          <p className="px-1.5 py-1 text-placeholder italic">
+                            {query === "" && defaultMessage ? defaultMessage : noResultsMessage}
+                          </p>
                         )
                       ) : (
                         <p className="px-1.5 py-1 text-placeholder italic">Loading...</p>

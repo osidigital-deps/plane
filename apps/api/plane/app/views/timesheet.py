@@ -31,6 +31,7 @@ from . import BaseAPIView
 from plane.app.permissions import ROLE, ProjectEntityPermission, allow_permission
 from plane.db.models import (
     Issue,
+    IssueActivity,
     IssueAssignee,
     IssueWorkLog,
     TimesheetActivity,
@@ -185,6 +186,38 @@ class TimesheetWeekEndpoint(BaseAPIView):
             return Response({"error": "Only workspace admins can see other people's timesheets"}, status=403)
         return self._week(request, workspace, monday, member_id, _uuid(request.query_params.get("project")))
 
+    @staticmethod
+    def _in_play(issue_ids, member_id, days):
+        """Of these work items, the ones in play in the week: in progress, finished in the week, planned
+        across it, or changed by the person during it."""
+        if not issue_ids:
+            return set()
+        first, last = days[0], days[-1]
+        in_play = set()
+        for row in Issue.issue_objects.filter(pk__in=issue_ids).values(
+            "id", "state__group", "completed_at", "start_date", "target_date"
+        ):
+            group = row["state__group"]
+            if group == "started":
+                in_play.add(row["id"])
+            elif group == "completed":
+                if row["completed_at"] and first <= row["completed_at"].date() <= last:
+                    in_play.add(row["id"])
+            elif group != "cancelled":
+                start = row["start_date"] or row["target_date"]
+                end = row["target_date"] or row["start_date"]
+                if start and end and start <= last and end >= first:
+                    in_play.add(row["id"])
+        in_play |= set(
+            IssueActivity.objects.filter(
+                issue_id__in=issue_ids,
+                actor_id=member_id,
+                created_at__date__gte=first,
+                created_at__date__lte=last + timedelta(days=1),
+            ).values_list("issue_id", flat=True)
+        )
+        return in_play
+
     def _week(self, request, workspace, monday, member_id, only_project=None):
         member_uuid = _uuid(member_id)
         days = [monday + timedelta(days=i) for i in range(7)]
@@ -234,28 +267,53 @@ class TimesheetWeekEndpoint(BaseAPIView):
             row["approval"] = _approval_payload(approval) if approval else None
             row["approvers"] = sorted(str(user) for user in approvers_of(leads, issue_id, member_uuid))
 
-        # work items to pick from: open ones in the person's projects, theirs first
+        # work items to pick from. The person's own (assignee or lead), Done ones included, come first; those in
+        # play this week are flagged and are all the picker shows until something is typed. Other open work
+        # items of their projects follow, for search only.
         pick_from = {only_project} & my_projects if only_project else my_projects
         mine = set(
             IssueAssignee.objects.filter(project_id__in=pick_from, assignee_id=member_uuid).values_list(
                 "issue_id", flat=True
             )
         ) | set(Issue.issue_objects.filter(project_id__in=pick_from, lead_id=member_uuid).values_list("id", flat=True))
+        this_week = self._in_play(mine, member_uuid, days)
+        # work items the person moved from one state to another during the week: the grid starts with these
+        moved = set(
+            IssueActivity.objects.filter(
+                project_id__in=pick_from,
+                actor_id=member_uuid,
+                field="state",
+                created_at__date__gte=days[0],
+                created_at__date__lte=days[-1],
+            ).values_list("issue_id", flat=True)
+        )
         candidates = []
         for issue_id, row in index.items():
-            if row["project_id"] not in pick_from:
+            if row["project_id"] not in pick_from or not row["is_open_item"]:
                 continue
-            if row["state__group"] in CLOSED_GROUPS or not row["is_open_item"]:
+            group = row["state__group"]
+            is_mine = issue_id in mine
+            if group == "cancelled" or (group == "completed" and not is_mine and issue_id not in moved):
                 continue
             epic = epic_of(issue_id, index, parents)
             candidates.append(
                 {
                     **issue_summary(issue_id, index),
                     "epic": issue_summary(epic, index) if epic and epic != issue_id else None,
-                    "mine": issue_id in mine,
+                    "mine": is_mine,
+                    "this_week": issue_id in this_week or issue_id in moved,
+                    "moved": issue_id in moved,
+                    "state_group": group,
                 }
             )
-        candidates.sort(key=lambda row: (not row["mine"], row["identifier"]))
+        candidates.sort(
+            key=lambda row: (
+                not row["mine"],
+                not row["this_week"],
+                row["state_group"] == "completed",
+                row["identifier"],
+            )
+        )
 
         by_day = defaultdict(int)
         for row in rows.values():

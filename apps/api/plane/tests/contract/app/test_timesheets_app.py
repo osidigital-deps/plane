@@ -10,6 +10,7 @@ import pytest
 
 from plane.db.models import (
     Issue,
+    IssueActivity,
     IssueAssignee,
     IssueWorkLog,
     Module,
@@ -622,3 +623,71 @@ class TestActivities:
         session_client.delete(f"{url}{activities['Meetings']}/")
         assert not TimesheetActivity.objects.filter(name="Meetings").exists()
         assert IssueWorkLog.objects.filter(activity__name="Discovery").exists()
+
+
+@pytest.mark.contract
+class TestPicker:
+    """The work items offered for new time: the person's own (assignee or lead) first, Done ones included,
+    those in play in the week flagged; others' open items after them; nothing cancelled."""
+
+    @pytest.mark.django_db
+    def test_candidates(self, teammate_client, workspace, project, states, teammate, create_user):
+        from datetime import datetime, timezone as tz
+
+        started = State.objects.create(name="Doing", project=project, workspace=workspace, group="started")
+        cancelled = State.objects.create(name="Dropped", project=project, workspace=workspace, group="cancelled")
+
+        def mine(name, state, **extra):
+            item = _issue(project, state, name=name, **extra)
+            IssueAssignee.objects.create(issue=item, assignee=teammate, project=project, workspace=workspace)
+            return item
+
+        mine("Doing now", started)
+        done_now = mine("Done this week", states["done"])
+        done_old = mine("Done in October", states["done"])
+        Issue.objects.filter(pk=done_now.pk).update(completed_at=datetime(2026, 12, 2, 10, tzinfo=tz.utc))
+        Issue.objects.filter(pk=done_old.pk).update(completed_at=datetime(2026, 10, 2, 10, tzinfo=tz.utc))
+        mine("Due this week", states["todo"], target_date=date(2026, 12, 3))
+        mine("Someday", states["todo"])
+        mine("Dropped", cancelled)
+        _issue(project, states["todo"], name="I lead it", lead=teammate)
+        _issue(project, states["todo"], name="Someone else's")
+        _issue(project, states["done"], name="Someone else's, done")
+        # someone else's item the person moved to Done this week: it was their work too
+        helped = _issue(project, states["done"], name="Helped finish")
+        moved = IssueActivity.objects.create(
+            issue=helped, project=project, workspace=workspace, actor=teammate, field="state", verb="updated"
+        )
+        IssueActivity.objects.filter(pk=moved.pk).update(created_at=datetime(2026, 12, 2, 9, tzinfo=tz.utc))
+
+        week = teammate_client.get(f"{_ws(workspace.slug)}/timesheets/week/?week=2026-11-30").json()
+        by_name = {c["name"]: c for c in week["candidates"]}
+        assert set(by_name) == {
+            "Doing now",
+            "Done this week",
+            "Done in October",
+            "Due this week",
+            "Someday",
+            "I lead it",
+            "Someone else's",
+            "Helped finish",
+        }
+        assert {name for name, c in by_name.items() if c["this_week"]} == {
+            "Doing now",
+            "Done this week",
+            "Due this week",
+            "Helped finish",
+        }
+        assert {name for name, c in by_name.items() if c["moved"]} == {"Helped finish"}
+        assert by_name["I lead it"]["mine"] and not by_name["Someone else's"]["mine"]
+        assert by_name["Done in October"]["state_group"] == "completed"
+        # the person's own come first, those in play this week before the rest
+        names = [c["name"] for c in week["candidates"]]
+        assert set(names[:3]) == {"Doing now", "Done this week", "Due this week"}
+        assert set(names[-2:]) == {"Helped finish", "Someone else's"}
+
+        # Done items take time like any other
+        response = _put(
+            teammate_client, workspace.slug, None, [{"issue_id": str(done_old.id), "day": "2026-12-01", "minutes": 30}]
+        )
+        assert response.status_code == 200, response.content

@@ -73,6 +73,10 @@ interface CustomSearchSelectProps {
   onClose?: () => void;
   noResultsMessage?: string;
   options?: ICustomSearchSelectOption[];
+  /** what to list before anything is typed (default: all options); typing searches all options */
+  defaultOptions?: ICustomSearchSelectOption[];
+  /** shown when defaultOptions is empty and nothing is typed */
+  defaultMessage?: string;
 }
 
 interface SingleValueProps {
