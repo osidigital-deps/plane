@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
 import { Timer } from "lucide-react";
@@ -19,17 +19,27 @@ import { timesheetService } from "@/services/timesheet.service";
 // local
 import { formatDuration, parseDuration, todayIso } from "./timesheet-utils";
 
-type Props = { workspaceSlug: string; projectId: string; issueId: string; disabled?: boolean };
+type ModalProps = {
+  workspaceSlug: string;
+  projectId: string;
+  issueId: string;
+  isOpen: boolean;
+  onClose: () => void;
+  /** the work item, named in the heading when logging from outside it (the planner) */
+  title?: string;
+};
 
-/** Total time logged on a work item (its sub-items too) and a quick way to log more. */
-export const IssueTimeLog = observer(function IssueTimeLog(props: Props) {
-  const { workspaceSlug, projectId, issueId, disabled = false } = props;
+/** Log time on a work item: day, time spent, activity and a note; it lands on the person's timesheet. */
+export const LogTimeModal = observer(function LogTimeModal(props: ModalProps) {
+  const { workspaceSlug, projectId, issueId, isOpen, onClose, title } = props;
   const { getUserDetails } = useMember();
-  const { data, mutate } = useSWR(`ISSUE_WORK_LOGS_${issueId}`, () =>
+  const { data, mutate } = useSWR(isOpen ? `ISSUE_WORK_LOGS_${issueId}` : null, () =>
     timesheetService.getWorkLogs(workspaceSlug, projectId, issueId)
   );
-  const [isOpen, setIsOpen] = useState(false);
   const [day, setDay] = useState(todayIso());
+  useEffect(() => {
+    if (isOpen) setDay(todayIso());
+  }, [isOpen]);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [activityId, setActivityId] = useState<string | null>(null);
@@ -56,7 +66,7 @@ export const IssueTimeLog = observer(function IssueTimeLog(props: Props) {
         type: TOAST_TYPE.SUCCESS,
         title: `Logged ${formatDuration(minutes)}${activity ? ` of ${activity.name}` : ""} on ${renderFormattedDate(day)}`,
       });
-      setIsOpen(false);
+      onClose();
       setAmount("");
       setNote("");
     } catch (error) {
@@ -70,6 +80,132 @@ export const IssueTimeLog = observer(function IssueTimeLog(props: Props) {
     }
   };
 
+  return (
+    <ModalCore isOpen={isOpen} handleClose={onClose} position={EModalPosition.CENTER} width={EModalWidth.MD}>
+      <form
+        className="flex flex-col gap-3 px-5 py-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Timer className="size-4 flex-shrink-0 text-secondary" />
+          <h3 className="text-16 font-medium">Log time</h3>
+          {title && <span className="truncate text-13 text-tertiary">{title}</span>}
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="log-time-day" className="text-11 font-medium text-tertiary">
+              Day
+            </label>
+            <input
+              id="log-time-day"
+              type="date"
+              value={day}
+              max={todayIso()}
+              onChange={(event) => setDay(event.target.value)}
+              className="rounded-md border-[0.5px] border-subtle bg-surface-1 px-2 py-1.5 text-13 outline-none focus:border-accent-strong"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="log-time-amount" className="text-11 font-medium text-tertiary">
+              Time spent
+            </label>
+            <input
+              id="log-time-amount"
+              inputMode="decimal"
+              value={amount}
+              placeholder="1.5, 1:30 or 45m"
+              onChange={(event) => setAmount(event.target.value)}
+              className={`rounded-md border-[0.5px] bg-surface-1 px-2 py-1.5 text-13 outline-none focus:border-accent-strong ${
+                amount && minutes === null ? "border-danger-primary" : "border-subtle"
+              }`}
+            />
+          </div>
+        </div>
+        {activities.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <span className="text-11 font-medium text-tertiary">Activity</span>
+            <CustomSelect
+              value={activityId}
+              onChange={(value: string) => setActivityId(value)}
+              label={
+                <span className={activity ? "text-13" : "text-13 text-placeholder"}>
+                  {activity?.name ?? "What part of the work was this?"}
+                </span>
+              }
+              buttonClassName="w-full justify-between rounded-md border-[0.5px] border-subtle bg-surface-1 px-2 py-1.5"
+              className="w-full"
+              maxHeight="md"
+            >
+              {activities.map((item) => (
+                <CustomSelect.Option key={item.id} value={item.id}>
+                  {item.name}
+                </CustomSelect.Option>
+              ))}
+            </CustomSelect>
+          </div>
+        )}
+        <div className="flex flex-col gap-1">
+          <label htmlFor="log-time-note" className="text-11 font-medium text-tertiary">
+            What did you work on? (optional)
+          </label>
+          <textarea
+            id="log-time-note"
+            rows={2}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            className="rounded-md border-[0.5px] border-subtle bg-surface-1 px-2 py-1.5 text-13 outline-none focus:border-accent-strong"
+          />
+        </div>
+        {data && data.by_activity.some((row) => row.activity) && (
+          <div className="rounded-md bg-layer-1 px-3 py-2 text-12">
+            <div className="mb-1 text-11 font-medium text-tertiary">By activity</div>
+            {data.by_activity.slice(0, 6).map((row) => (
+              <div key={row.activity ?? "none"} className="flex justify-between">
+                <span className={row.activity ? "" : "text-tertiary"}>{row.activity ?? "No activity"}</span>
+                <span className="font-medium">{formatDuration(row.minutes)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {data && data.by_member.length > 0 && (
+          <div className="rounded-md bg-layer-1 px-3 py-2 text-12">
+            <div className="mb-1 text-11 font-medium text-tertiary">Logged on this work item</div>
+            {data.by_member.slice(0, 5).map((row) => (
+              <div key={row.member_id} className="flex justify-between">
+                <span>{getUserDetails(row.member_id)?.display_name ?? "Former member"}</span>
+                <span className="font-medium">{formatDuration(row.minutes)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="text-11 text-tertiary">
+          This adds to your timesheet for that week. A week that is already submitted can't take more time.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" size="lg" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" size="lg" type="submit" loading={saving} disabled={!valid || saving}>
+            Log {minutes ? formatDuration(minutes) : "time"}
+          </Button>
+        </div>
+      </form>
+    </ModalCore>
+  );
+});
+
+type Props = { workspaceSlug: string; projectId: string; issueId: string; disabled?: boolean };
+
+/** Total time logged on a work item (its sub-items too) and a quick way to log more. */
+export const IssueTimeLog = observer(function IssueTimeLog(props: Props) {
+  const { workspaceSlug, projectId, issueId, disabled = false } = props;
+  const { data } = useSWR(`ISSUE_WORK_LOGS_${issueId}`, () =>
+    timesheetService.getWorkLogs(workspaceSlug, projectId, issueId)
+  );
+  const [isOpen, setIsOpen] = useState(false);
   const total = data?.total_minutes ?? 0;
 
   return (
@@ -84,134 +220,20 @@ export const IssueTimeLog = observer(function IssueTimeLog(props: Props) {
         {!disabled && (
           <button
             type="button"
-            onClick={() => {
-              setDay(todayIso());
-              setIsOpen(true);
-            }}
+            onClick={() => setIsOpen(true)}
             className="ml-auto rounded-sm px-1.5 py-0.5 text-caption-sm-medium text-accent-primary hover:bg-layer-1"
           >
             Log time
           </button>
         )}
       </div>
-
-      <ModalCore
+      <LogTimeModal
+        workspaceSlug={workspaceSlug}
+        projectId={projectId}
+        issueId={issueId}
         isOpen={isOpen}
-        handleClose={() => setIsOpen(false)}
-        position={EModalPosition.CENTER}
-        width={EModalWidth.MD}
-      >
-        <form
-          className="flex flex-col gap-3 px-5 py-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <div className="flex items-center gap-2">
-            <Timer className="size-4 text-secondary" />
-            <h3 className="text-16 font-medium">Log time</h3>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="log-time-day" className="text-11 font-medium text-tertiary">
-                Day
-              </label>
-              <input
-                id="log-time-day"
-                type="date"
-                value={day}
-                max={todayIso()}
-                onChange={(event) => setDay(event.target.value)}
-                className="rounded-md border-[0.5px] border-subtle bg-surface-1 px-2 py-1.5 text-13 outline-none focus:border-accent-strong"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="log-time-amount" className="text-11 font-medium text-tertiary">
-                Time spent
-              </label>
-              <input
-                id="log-time-amount"
-                inputMode="decimal"
-                value={amount}
-                placeholder="1.5, 1:30 or 45m"
-                onChange={(event) => setAmount(event.target.value)}
-                className={`rounded-md border-[0.5px] bg-surface-1 px-2 py-1.5 text-13 outline-none focus:border-accent-strong ${
-                  amount && minutes === null ? "border-danger-primary" : "border-subtle"
-                }`}
-              />
-            </div>
-          </div>
-          {activities.length > 0 && (
-            <div className="flex flex-col gap-1">
-              <span className="text-11 font-medium text-tertiary">Activity</span>
-              <CustomSelect
-                value={activityId}
-                onChange={(value: string) => setActivityId(value)}
-                label={
-                  <span className={activity ? "text-13" : "text-13 text-placeholder"}>
-                    {activity?.name ?? "What part of the work was this?"}
-                  </span>
-                }
-                buttonClassName="w-full justify-between rounded-md border-[0.5px] border-subtle bg-surface-1 px-2 py-1.5"
-                className="w-full"
-                maxHeight="md"
-              >
-                {activities.map((item) => (
-                  <CustomSelect.Option key={item.id} value={item.id}>
-                    {item.name}
-                  </CustomSelect.Option>
-                ))}
-              </CustomSelect>
-            </div>
-          )}
-          <div className="flex flex-col gap-1">
-            <label htmlFor="log-time-note" className="text-11 font-medium text-tertiary">
-              What did you work on? (optional)
-            </label>
-            <textarea
-              id="log-time-note"
-              rows={2}
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              className="rounded-md border-[0.5px] border-subtle bg-surface-1 px-2 py-1.5 text-13 outline-none focus:border-accent-strong"
-            />
-          </div>
-          {data && data.by_activity.some((row) => row.activity) && (
-            <div className="rounded-md bg-layer-1 px-3 py-2 text-12">
-              <div className="mb-1 text-11 font-medium text-tertiary">By activity</div>
-              {data.by_activity.slice(0, 6).map((row) => (
-                <div key={row.activity ?? "none"} className="flex justify-between">
-                  <span className={row.activity ? "" : "text-tertiary"}>{row.activity ?? "No activity"}</span>
-                  <span className="font-medium">{formatDuration(row.minutes)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          {data && data.by_member.length > 0 && (
-            <div className="rounded-md bg-layer-1 px-3 py-2 text-12">
-              <div className="mb-1 text-11 font-medium text-tertiary">Logged on this work item</div>
-              {data.by_member.slice(0, 5).map((row) => (
-                <div key={row.member_id} className="flex justify-between">
-                  <span>{getUserDetails(row.member_id)?.display_name ?? "Former member"}</span>
-                  <span className="font-medium">{formatDuration(row.minutes)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          <p className="text-11 text-tertiary">
-            This adds to your timesheet for that week. A week that is already submitted can't take more time.
-          </p>
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" size="lg" onClick={() => setIsOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" size="lg" type="submit" loading={saving} disabled={!valid || saving}>
-              Log {minutes ? formatDuration(minutes) : "time"}
-            </Button>
-          </div>
-        </form>
-      </ModalCore>
+        onClose={() => setIsOpen(false)}
+      />
     </>
   );
 });

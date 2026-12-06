@@ -113,12 +113,28 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   // suggested work items taken off the grid this session
+  // suggestions taken off are remembered per week on this device
+  const dismissedKey = `timesheet-dismissed:${workspaceSlug}:${week}`;
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   useEffect(() => {
     setAdded([]);
-    setDismissed(new Set());
     setDrafts({});
-  }, [week, memberId]);
+    try {
+      setDismissed(new Set(JSON.parse(window.localStorage.getItem(dismissedKey) ?? "[]") as string[]));
+    } catch {
+      setDismissed(new Set());
+    }
+  }, [week, memberId, dismissedKey]);
+  const dismiss = (id: string) =>
+    setDismissed((current) => {
+      const next = new Set(current).add(id);
+      try {
+        window.localStorage.setItem(dismissedKey, JSON.stringify([...next]));
+      } catch {
+        // private mode or full storage: it is still off the week until the page reloads
+      }
+      return next;
+    });
 
   const readOnly = !!memberId || !data || data.status === "submitted" || data.status === "approved";
   const rows: TRow[] = useMemo(() => {
@@ -148,9 +164,27 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
       : [];
     return [...logged, ...extra, ...suggested];
   }, [data, added, dismissed, memberId]);
-  const removeRow = (row: TRow) => {
-    if (row.suggested) setDismissed((current) => new Set(current).add(row.id));
-    else setAdded((current) => current.filter((item) => item !== row));
+  /** Takes a work item off the week: a suggestion or a row added without hours just goes; a row with hours
+   * has them cleared, after asking. */
+  const removeRow = async (row: TRow) => {
+    const logged = Object.entries(row.entries).filter(([, entry]) => entry.minutes > 0);
+    const hours = formatHours(row.minutes);
+    if (logged.length > 0 && !window.confirm(`Clear the ${hours}h logged on ${row.identifier} this week?`)) return;
+    dismiss(row.id);
+    setAdded((current) => current.filter((item) => item !== row));
+    if (logged.length === 0) return;
+    try {
+      const next = await timesheetService.saveEntries(
+        workspaceSlug,
+        week,
+        logged.map(([day]) => ({ issue_id: row.id, activity_id: row.activity_id, day, minutes: 0 })),
+        projectId
+      );
+      await mutate(next, { revalidate: false });
+      setToast({ type: TOAST_TYPE.SUCCESS, title: `Cleared ${hours}h on ${row.identifier}` });
+    } catch (error) {
+      setToast({ type: TOAST_TYPE.ERROR, title: "Could not clear the hours", message: errorMessage(error, "") });
+    }
   };
   const activitiesOf = (projectOfRow: string): TActivityOption[] => data?.activities?.[projectOfRow] ?? [];
   /** a row still waiting for its activity can't take hours yet */
@@ -331,7 +365,7 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
               </tr>
             )}
             {rows.map((row) => (
-              <tr key={rowKey(row)} className="border-t border-subtle">
+              <tr key={rowKey(row)} className="group border-t border-subtle">
                 <td className="max-w-[320px] px-3 py-1.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <button
@@ -345,7 +379,7 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
                       <span className="flex-shrink-0 text-tertiary">{row.identifier}</span>
                       <span className="truncate text-primary">{row.name}</span>
                     </button>
-                    {!readOnly && row.minutes === 0 && !row.approval && (
+                    {!readOnly && !row.approval && (
                       <span className="flex flex-shrink-0 items-center gap-1">
                         {row.suggested && (
                           <span
@@ -358,9 +392,11 @@ export const TimesheetWeekGrid = observer(function TimesheetWeekGrid(props: Prop
                         <button
                           type="button"
                           aria-label={`Take ${row.identifier} off the week`}
-                          title="Take it off the week"
-                          onClick={() => removeRow(row)}
-                          className="rounded-sm p-0.5 text-tertiary hover:bg-layer-1 hover:text-primary"
+                          title={row.minutes > 0 ? "Clear its hours and take it off the week" : "Take it off the week"}
+                          onClick={() => void removeRow(row)}
+                          className={`rounded-sm p-0.5 text-tertiary hover:bg-layer-1 hover:text-primary ${
+                            row.minutes > 0 ? "opacity-0 group-hover:opacity-100 focus:opacity-100" : ""
+                          }`}
                         >
                           <X className="size-3" />
                         </button>

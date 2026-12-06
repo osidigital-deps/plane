@@ -8,7 +8,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
-import { ChevronDown, ChevronRight, Crown, Layers, Search, UserCheck, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Crown, Layers, Search, Timer, UserCheck, X } from "lucide-react";
 import { TOAST_TYPE, setToast } from "@plane/propel/toast";
 import type { TIssue } from "@plane/types";
 import { Avatar } from "@plane/ui";
@@ -18,6 +18,7 @@ import { DateDropdown } from "@/components/dropdowns/date";
 import { MemberDropdown } from "@/components/dropdowns/member/dropdown";
 import { StateDropdown } from "@/components/dropdowns/state/dropdown";
 import { IssueTypeIcon } from "@/components/issues/issue-type-icon";
+import { LogTimeModal } from "@/components/timesheets/issue-time-log";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
@@ -191,6 +192,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   const [drag, setDrag] = useState<TDrag | null>(null);
   // multi-select
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // the work item whose "Log time" dialog is open
+  const [logTimeFor, setLogTimeFor] = useState<TPlannerIssue | null>(null);
   const lastClicked = useRef<string | null>(null);
   const [assigneeMode, setAssigneeMode] = useState<TAssigneeMode>("add");
   const [pickedAssignees, setPickedAssignees] = useState<string[]>([]);
@@ -738,40 +741,53 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
 
   if (narrow)
     return (
-      <PlannerMobile
-        projectId={projectId}
-        projectIdentifier={project?.identifier}
-        rows={rows}
-        bands={bands}
-        states={states}
-        today={today}
-        isLoading={isLoading}
-        hasIssues={!!issues}
-        totals={totals}
-        search={search}
-        onSearch={setSearch}
-        levels={prefs.levels}
-        onLevels={(levels) => {
-          updatePrefs({ levels });
-          setCollapsed(new Set());
-        }}
-        leadFilter={leadFilter}
-        onLeadFilter={setLeadFilter}
-        personIds={personIds}
-        people={people}
-        onPeople={setPeople}
-        leadIds={leadIds}
-        reviewerFilter={reviewerFilter}
-        onReviewerFilter={setReviewerFilter}
-        reviewerIds={reviewerIds}
-        memberName={memberName}
-        hideDone={prefs.hideDone}
-        onHideDone={(hideDone) => updatePrefs({ hideDone })}
-        renderGroupLabel={renderGroupLabel}
-        onToggleGroup={toggleGroup}
-        onOpen={openIssue}
-        onPatch={(issueId, changes) => void patchIssue(issueId, changes)}
-      />
+      <>
+        <PlannerMobile
+          projectId={projectId}
+          projectIdentifier={project?.identifier}
+          rows={rows}
+          bands={bands}
+          states={states}
+          today={today}
+          isLoading={isLoading}
+          hasIssues={!!issues}
+          totals={totals}
+          search={search}
+          onSearch={setSearch}
+          levels={prefs.levels}
+          onLevels={(levels) => {
+            updatePrefs({ levels });
+            setCollapsed(new Set());
+          }}
+          leadFilter={leadFilter}
+          onLeadFilter={setLeadFilter}
+          personIds={personIds}
+          people={people}
+          onPeople={setPeople}
+          leadIds={leadIds}
+          reviewerFilter={reviewerFilter}
+          onReviewerFilter={setReviewerFilter}
+          reviewerIds={reviewerIds}
+          memberName={memberName}
+          hideDone={prefs.hideDone}
+          onHideDone={(hideDone) => updatePrefs({ hideDone })}
+          renderGroupLabel={renderGroupLabel}
+          onToggleGroup={toggleGroup}
+          onOpen={openIssue}
+          onPatch={(issueId, changes) => void patchIssue(issueId, changes)}
+          onLogTime={setLogTimeFor}
+        />
+        {logTimeFor && (
+          <LogTimeModal
+            workspaceSlug={workspaceSlug}
+            projectId={projectId}
+            issueId={logTimeFor.id}
+            isOpen
+            onClose={() => setLogTimeFor(null)}
+            title={`${project?.identifier}-${logTimeFor.sequence_id} ${logTimeFor.name}`}
+          />
+        )}
+      </>
     );
 
   return (
@@ -1143,6 +1159,15 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                               {project?.identifier}-{issue.sequence_id}
                             </span>{" "}
                             {issue.name}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Log time on ${project?.identifier}-${issue.sequence_id}`}
+                            title="Log time"
+                            onClick={() => setLogTimeFor(issue)}
+                            className="ml-auto flex-shrink-0 rounded-sm p-0.5 text-tertiary opacity-0 group-hover:opacity-100 hover:bg-layer-1 hover:text-primary focus:opacity-100"
+                          >
+                            <Timer className="size-3.5" />
                           </button>
                         </div>
                         <div style={{ width: widths.lead }} className="px-1">
@@ -1521,6 +1546,16 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
             <X className="size-3.5" />
           </button>
         </div>
+      )}
+      {logTimeFor && (
+        <LogTimeModal
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          issueId={logTimeFor.id}
+          isOpen
+          onClose={() => setLogTimeFor(null)}
+          title={`${project?.identifier}-${logTimeFor.sequence_id} ${logTimeFor.name}`}
+        />
       )}
     </div>
   );

@@ -6,7 +6,7 @@
 
 import type { ReactNode } from "react";
 import { observer } from "mobx-react";
-import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Search, Timer, X } from "lucide-react";
 import type { TIssue } from "@plane/types";
 // components
 import { DateDropdown } from "@/components/dropdowns/date";
@@ -86,6 +86,7 @@ type Props = {
   onToggleGroup: (key: string) => void;
   onOpen: (issue: TPlannerIssue) => void;
   onPatch: (issueId: string, changes: Partial<TIssue>) => void;
+  onLogTime: (issue: TPlannerIssue) => void;
 };
 
 const chip =
@@ -276,6 +277,14 @@ export const PlannerMobile = observer(function PlannerMobile(props: Props) {
                   >
                     {note.text}
                   </span>
+                  <button
+                    type="button"
+                    aria-label={`Log time on ${props.projectIdentifier}-${issue.sequence_id}`}
+                    onClick={() => props.onLogTime(issue)}
+                    className="-mt-1 -mr-1 flex size-8 flex-shrink-0 items-center justify-center rounded-md text-tertiary active:bg-layer-1"
+                  >
+                    <Timer className="size-4" />
+                  </button>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-4.5">
                   <div className="max-w-[45%]">
