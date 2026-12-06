@@ -59,7 +59,9 @@ import {
   fromDay,
   idsBetween,
   isWeekend,
+  assigneeRank,
   matchesPeople,
+  meFirst,
   priorityTint,
   matchesReviewerFilter,
   peopleOf,
@@ -392,7 +394,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     [getUserDetails]
   );
 
-  // people sort alphabetically by display name
+  // people sort alphabetically by display name, the signed-in person first
   const peopleRank = useMemo(() => {
     const ids = new Set<string>();
     for (const issue of issues ?? []) {
@@ -401,9 +403,15 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
       for (const id of issue.assignee_ids ?? []) ids.add(id);
     }
     // oxlint-disable-next-line unicorn/no-array-sort -- sorting a fresh copy
-    const sorted = [...ids].sort((a, b) => memberName(a).localeCompare(memberName(b)));
+    const alphabetical = [...ids].sort((a, b) => memberName(a).localeCompare(memberName(b)));
+    const sorted = meFirst(alphabetical, currentUser?.id);
     return new Map(sorted.map((id, index) => [id, index]));
-  }, [issues, memberName]);
+  }, [issues, memberName, currentUser?.id]);
+  // under the last grouping (or flat), your own work items first, then by assignee in the same order
+  const issueRank = useCallback(
+    (issue: TPlannerIssue) => assigneeRank(issue, currentUser?.id, peopleRank),
+    [currentUser?.id, peopleRank]
+  );
 
   // epics: every work item that has sub-items, keyed by id, and which epic each work item sits under
   const issuesById = useMemo(() => new Map((issues ?? []).map((issue) => [issue.id, issue])), [issues]);
@@ -423,8 +431,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   );
 
   const rows = useMemo(
-    () => buildRows(visibleIssues, { levels: prefs.levels, states, collapsed, today, orderOf, roots }),
-    [visibleIssues, prefs.levels, states, collapsed, today, orderOf, roots]
+    () => buildRows(visibleIssues, { levels: prefs.levels, states, collapsed, today, orderOf, roots, issueRank }),
+    [visibleIssues, prefs.levels, states, collapsed, today, orderOf, roots, issueRank]
   );
   // each top-level group (e.g. each lead) gets its own colour down the left edge
   const bands = useMemo(() => topGroupBands(rows), [rows]);
@@ -738,7 +746,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   );
 
   const reviewerIds = useMemo(() => reviewerIdsOf(issues ?? []), [issues]);
-  const personIds = useMemo(() => peopleOf(issues ?? []), [issues]);
+  const personIds = useMemo(() => meFirst(peopleOf(issues ?? []), currentUser?.id), [issues, currentUser?.id]);
 
   const selectClass =
     "h-7 rounded-md border border-subtle bg-layer-1 px-2 text-caption-md-regular text-primary outline-none";

@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { TPlannerIssue, TPlannerStateInfo } from "./planner-utils";
 import {
   applyAssignees,
+  assigneeRank,
   bandColor,
   barStatus,
   buildRows,
@@ -28,6 +29,7 @@ import {
   groupValues,
   matchesReviewerFilter,
   matchesPeople,
+  meFirst,
   peopleOf,
   priorityTint,
   REVIEWING_ME,
@@ -460,5 +462,48 @@ describe("priority wash", () => {
     expect(priorityTint("urgent")).toContain("var(--priority-urgent)");
     expect(priorityTint("high")).toContain("var(--priority-high)");
     for (const priority of ["medium", "low", "none", null, undefined]) expect(priorityTint(priority)).toBeUndefined();
+  });
+});
+
+describe("me first", () => {
+  const rank = new Map([
+    ["me", 0],
+    ["amy", 1],
+    ["bob", 2],
+  ]);
+
+  it("puts my own work first, then by assignee, unassigned last", () => {
+    const items = [
+      { id: "none", assignee_ids: [] },
+      { id: "bob", assignee_ids: ["bob"] },
+      { id: "mine", assignee_ids: ["bob", "me"] },
+      { id: "amy", assignee_ids: ["amy"] },
+    ];
+    // oxlint-disable-next-line unicorn/no-array-sort -- sorting a fresh copy
+    const ordered = [...items].sort((a, b) => assigneeRank(a, "me", rank) - assigneeRank(b, "me", rank));
+    expect(ordered.map((item) => item.id)).toEqual(["mine", "amy", "bob", "none"]);
+  });
+
+  it("moves me to the front of a list of people", () => {
+    expect(meFirst(["amy", "me", "bob"], "me")).toEqual(["me", "amy", "bob"]);
+    expect(meFirst(["amy", "bob"], "me")).toEqual(["amy", "bob"]);
+    expect(meFirst(["amy"], undefined)).toEqual(["amy"]);
+  });
+
+  it("orders the rows of a flat list the same way, keeping ties in place", () => {
+    const issues = [
+      issue({ id: "1", assignee_ids: ["bob"] }),
+      issue({ id: "2", assignee_ids: [] }),
+      issue({ id: "3", assignee_ids: ["me"] }),
+      issue({ id: "4", assignee_ids: ["bob"] }),
+    ];
+    const rows = buildRows(issues, {
+      levels: [],
+      states: {},
+      collapsed: new Set(),
+      today: 0,
+      issueRank: (item) => assigneeRank(item, "me", rank),
+    });
+    expect(rows.map((row) => (row.kind === "issue" ? row.issue.id : ""))).toEqual(["3", "1", "4", "2"]);
   });
 });

@@ -281,21 +281,51 @@ type TBuildOptions = {
   orderOf?: (groupBy: TPlannerGroupKey, value: string) => number;
   /** the epic each work item belongs to, for grouping by parent (see epicRoots) */
   roots?: Map<string, string>;
+  /** order of the work items under the last grouping (lower first; ties keep their order) */
+  issueRank?: (issue: TPlannerIssue) => number;
 };
+
+/** A stable sort by rank: equal ranks keep the order they came in. */
+const sortByRank = <T>(items: T[], rank: (item: T) => number): T[] => {
+  const ranked = items.map((item, index) => ({ item, index, rank: rank(item) }));
+  // oxlint-disable-next-line unicorn/no-array-sort -- sorting a fresh copy
+  ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return ranked.map(({ item }) => item);
+};
+
+/**
+ * Where a work item sits by assignee: the signed-in person's own first, then by its first-ranked assignee
+ * (people in the order given), unassigned last.
+ */
+export const assigneeRank = (
+  issue: Pick<TPlannerIssue, "assignee_ids">,
+  meId: string | null | undefined,
+  peopleRank: ReadonlyMap<string, number>
+): number => {
+  const ids = issue.assignee_ids ?? [];
+  if (meId && ids.includes(meId)) return -1;
+  if (ids.length === 0) return Number.MAX_SAFE_INTEGER;
+  return Math.min(...ids.map((id) => peopleRank.get(id) ?? 1e9));
+};
+
+/** People with the signed-in person moved to the front. */
+export const meFirst = (ids: string[], meId: string | null | undefined): string[] =>
+  meId && ids.includes(meId) ? [meId, ...ids.filter((id) => id !== meId)] : ids;
 
 /**
  * Flatten issues into rows for the sheet and the timeline: nested group headers (with rollups)
  * followed by their issues. Collapsed groups keep their header and hide what is below it.
  */
 export const buildRows = (issues: TPlannerIssue[], options: TBuildOptions): TPlannerRow[] => {
-  const { levels, states, collapsed, today, orderOf, roots } = options;
+  const { levels, states, collapsed, today, orderOf, roots, issueRank } = options;
   const rows: TPlannerRow[] = [];
 
   const walk = (subset: TPlannerIssue[], depth: number, path: string) => {
     if (depth >= levels.length) {
       // under a parent group, the parent itself comes first, then its sub-items
       const epic = /\/parent:([^/]+)/.exec(path)?.[1];
-      const ordered = epic ? [...subset.filter((i) => i.id === epic), ...subset.filter((i) => i.id !== epic)] : subset;
+      const ranked = issueRank ? sortByRank(subset, issueRank) : subset;
+      const ordered = epic ? [...ranked.filter((i) => i.id === epic), ...ranked.filter((i) => i.id !== epic)] : ranked;
       for (const issue of ordered) rows.push({ kind: "issue", key: `${path}/i:${issue.id}`, issue, depth });
       return;
     }
