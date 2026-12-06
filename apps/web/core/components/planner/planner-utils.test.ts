@@ -29,6 +29,7 @@ import {
   matchesReviewerFilter,
   matchesPeople,
   peopleOf,
+  priorityTint,
   REVIEWING_ME,
   reviewerIdsOf,
   topGroupBands,
@@ -451,5 +452,13 @@ describe("people filter (avatars)", () => {
   it("keeps what any picked person leads or is assigned to", () => {
     expect(items.map((item) => matchesPeople(item, new Set(["rr"])))).toEqual([false, true, false, false]);
     expect(items.map((item) => matchesPeople(item, new Set(["rr", "sri"])))).toEqual([true, true, true, false]);
+  });
+});
+
+describe("priority wash", () => {
+  it("colours urgent and high rows only", () => {
+    expect(priorityTint("urgent")).toContain("var(--priority-urgent)");
+    expect(priorityTint("high")).toContain("var(--priority-high)");
+    for (const priority of ["medium", "low", "none", null, undefined]) expect(priorityTint(priority)).toBeUndefined();
   });
 });

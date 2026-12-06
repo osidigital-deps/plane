@@ -7,7 +7,8 @@
 import type { ReactNode } from "react";
 import { observer } from "mobx-react";
 import { ChevronDown, ChevronRight, Search, Timer, X } from "lucide-react";
-import type { TIssue } from "@plane/types";
+import { PriorityIcon } from "@plane/propel/icons";
+import type { TIssue, TIssuePriorities } from "@plane/types";
 // components
 import { DateDropdown } from "@/components/dropdowns/date";
 import { MemberDropdown } from "@/components/dropdowns/member/dropdown";
@@ -22,7 +23,17 @@ import type {
   TPlannerStateInfo,
 } from "./planner-utils";
 import { PlannerPeopleFilter } from "./planner-people-filter";
-import { BAR_STYLE, PRESETS, REVIEWING_ME, bandColor, barStatus, dueNote, fromDay, toDay } from "./planner-utils";
+import {
+  BAR_STYLE,
+  PRESETS,
+  REVIEWING_ME,
+  bandColor,
+  barStatus,
+  dueNote,
+  fromDay,
+  priorityTint,
+  toDay,
+} from "./planner-utils";
 
 const shortDate = (day: number) =>
   new Date(`${fromDay(day)}T00:00:00Z`).toLocaleDateString(undefined, {
@@ -81,6 +92,8 @@ type Props = {
   memberName: (id: string) => string;
   hideDone: boolean;
   onHideDone: (hide: boolean) => void;
+  showPriority: boolean;
+  onShowPriority: (show: boolean) => void;
   // rows
   renderGroupLabel: (row: TPlannerGroupRow) => ReactNode;
   onToggleGroup: (key: string) => void;
@@ -179,6 +192,14 @@ export const PlannerMobile = observer(function PlannerMobile(props: Props) {
             />
             Hide done
           </label>
+          <label className={`${chip} flex items-center gap-1.5 text-secondary`}>
+            <input
+              type="checkbox"
+              checked={props.showPriority}
+              onChange={(event) => props.onShowPriority(event.target.checked)}
+            />
+            Priority
+          </label>
         </div>
         <div className="text-caption-sm-regular text-tertiary">
           {props.totals.count} work items · <span className="text-danger-primary">{props.totals.late} late</span> ·{" "}
@@ -248,11 +269,12 @@ export const PlannerMobile = observer(function PlannerMobile(props: Props) {
             const start = toDay(issue.start_date);
             const end = toDay(issue.target_date);
             const finished = status === "done" || status === "cancelled";
+            const priority = props.showPriority ? issue.priority : null;
             return (
               <li
                 key={row.key}
                 className="border-b border-subtle py-2.5 pr-3"
-                style={{ paddingLeft: 12 + row.depth * 14, boxShadow: edge }}
+                style={{ paddingLeft: 12 + row.depth * 14, boxShadow: edge, backgroundImage: priorityTint(priority) }}
               >
                 <div className="flex items-start gap-2">
                   <span
@@ -260,6 +282,11 @@ export const PlannerMobile = observer(function PlannerMobile(props: Props) {
                     className="mt-1.5 size-2.5 flex-shrink-0 rounded-full"
                     style={{ backgroundColor: BAR_STYLE[status].fill }}
                   />
+                  {priority && priority !== "none" && (
+                    <span className="mt-0.5 flex-shrink-0" aria-label={`${priority} priority`}>
+                      <PriorityIcon priority={priority as TIssuePriorities} size={14} />
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => props.onOpen(issue)}

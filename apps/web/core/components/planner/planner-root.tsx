@@ -9,8 +9,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
 import { ChevronDown, ChevronRight, Crown, Layers, Search, Timer, UserCheck, X } from "lucide-react";
+import { PriorityIcon } from "@plane/propel/icons";
 import { TOAST_TYPE, setToast } from "@plane/propel/toast";
-import type { TIssue } from "@plane/types";
+import type { TIssue, TIssuePriorities } from "@plane/types";
 import { Avatar } from "@plane/ui";
 import { getFileURL } from "@plane/utils";
 // components
@@ -59,6 +60,7 @@ import {
   idsBetween,
   isWeekend,
   matchesPeople,
+  priorityTint,
   matchesReviewerFilter,
   peopleOf,
   resolveColumnWidths,
@@ -117,6 +119,8 @@ type TPrefs = {
   levels: TPlannerGroupKey[];
   zoom: TZoom;
   hideDone: boolean;
+  /** priority icons on every row, and urgent and high rows washed in their colour */
+  showPriority?: boolean;
   widths?: Record<string, number>;
   /** how much of the sheet shows, set by the divider; unset shows every column */
   sheetWidth?: number;
@@ -771,6 +775,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
           memberName={memberName}
           hideDone={prefs.hideDone}
           onHideDone={(hideDone) => updatePrefs({ hideDone })}
+          showPriority={!!prefs.showPriority}
+          onShowPriority={(showPriority) => updatePrefs({ showPriority })}
           renderGroupLabel={renderGroupLabel}
           onToggleGroup={toggleGroup}
           onOpen={openIssue}
@@ -885,6 +891,14 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
             />
             Hide done
           </label>
+          <label className="flex items-center gap-1 text-caption-md-regular text-secondary">
+            <input
+              type="checkbox"
+              checked={!!prefs.showPriority}
+              onChange={(event) => updatePrefs({ showPriority: event.target.checked })}
+            />
+            Show priority
+          </label>
           <div className="flex overflow-hidden rounded-md border border-subtle" role="group" aria-label="Zoom">
             {(Object.keys(ZOOMS) as TZoom[]).map((zoom) => (
               <button
@@ -916,6 +930,17 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
           {totals.count} work items · <span className="text-danger-primary">{totals.late} late</span> ·{" "}
           <span style={{ color: BAR_STYLE.on_hold.fill }}>{totals.onHold} on hold</span>
         </span>
+        {prefs.showPriority && (
+          <span className="hidden items-center gap-2 md:flex">
+            {(["urgent", "high", "medium", "low"] as const).map((priority) => (
+              <span key={priority} className="flex items-center gap-1 capitalize">
+                <PriorityIcon priority={priority} size={11} />
+                {priority}
+              </span>
+            ))}
+            <span className="text-placeholder">|</span>
+          </span>
+        )}
         <span className="hidden items-center gap-2 md:flex">
           {Object.entries(BAR_STYLE).map(([key, style]) => (
             <span key={key} className="flex items-center gap-1">
@@ -1111,6 +1136,14 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                 const actualEnd = toDay(issue.actual_end_date);
                 const isSelected = selected.has(issue.id);
                 const finishedLate = actualEnd !== null && end !== null && actualEnd > end;
+                const priority = prefs.showPriority ? issue.priority : null;
+                const hot = priority === "urgent" || priority === "high";
+                const wash = isSelected
+                  ? "linear-gradient(rgba(62,99,221,.14), rgba(62,99,221,.14))"
+                  : priorityTint(priority);
+                const nameEdge = hot
+                  ? [edge, `inset ${edge ? 7 : 3}px 0 0 var(--priority-${priority})`].filter(Boolean).join(", ")
+                  : edge;
 
                 return (
                   <div key={row.key} className="group flex" style={{ height: ROW_HEIGHT }}>
@@ -1121,9 +1154,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                       style={{
                         width: sheetWidth,
                         boxShadow: edge,
-                        backgroundImage: isSelected
-                          ? "linear-gradient(rgba(62,99,221,.14), rgba(62,99,221,.14))"
-                          : undefined,
+                        backgroundImage: wash,
                       }}
                     >
                       <div className="flex h-full items-center" style={{ width: gridWidth, marginLeft: SHEET_SHIFT }}>
@@ -1132,10 +1163,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                           style={{
                             width: widths.name,
                             paddingLeft: 8 + row.depth * 16,
-                            boxShadow: edge,
-                            backgroundImage: isSelected
-                              ? "linear-gradient(rgba(62,99,221,.14), rgba(62,99,221,.14))"
-                              : undefined,
+                            boxShadow: nameEdge,
+                            backgroundImage: wash,
                           }}
                         >
                           <input
@@ -1149,6 +1178,14 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                             }`}
                           />
                           <span className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: style.fill }} />
+                          {priority && priority !== "none" && (
+                            <span
+                              title={`${priority[0].toUpperCase()}${priority.slice(1)} priority`}
+                              className="flex-shrink-0"
+                            >
+                              <PriorityIcon priority={priority as TIssuePriorities} size={12} />
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => openIssue(issue)}
@@ -1283,7 +1320,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
                     {/* timeline cell */}
                     <div
                       className="relative border-b border-subtle"
-                      style={{ width: timelineWidth }}
+                      style={{ width: timelineWidth, backgroundImage: isSelected ? undefined : priorityTint(priority) }}
                       onDoubleClick={(event) => {
                         if (barStart !== null) return;
                         const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();

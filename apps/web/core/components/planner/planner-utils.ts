@@ -193,6 +193,12 @@ export const matchesPeople = (
   (!!issue.lead_id && people.has(issue.lead_id)) ||
   (issue.assignee_ids ?? []).some((id) => people.has(id));
 
+/** A light wash of the priority's colour for urgent and high work items; medium and low get only their icon. */
+export const priorityTint = (priority: string | null | undefined): string | undefined =>
+  priority === "urgent" || priority === "high"
+    ? `linear-gradient(color-mix(in oklch, var(--priority-${priority}) 13%, transparent), color-mix(in oklch, var(--priority-${priority}) 13%, transparent))`
+    : undefined;
+
 export const barStatus = (issue: TPlannerIssue, state: TPlannerStateInfo | undefined, today: number): TBarStatus => {
   if (state?.group === "completed") return "done";
   if (state?.group === "cancelled") return "cancelled";
