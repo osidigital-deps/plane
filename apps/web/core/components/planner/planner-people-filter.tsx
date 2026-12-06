@@ -5,6 +5,7 @@
  */
 
 import { observer } from "mobx-react";
+import { Check } from "lucide-react";
 import { Avatar } from "@plane/ui";
 import { getFileURL } from "@plane/utils";
 // hooks
@@ -41,6 +42,7 @@ export const PlannerPeopleFilter = observer(function PlannerPeopleFilter(props: 
   const folded = personIds.slice(max);
   for (const id of folded) if (selected.has(id)) shown.push(id);
   const rest = folded.filter((id) => !selected.has(id));
+  const anyPicked = selected.size > 0;
 
   return (
     <div className="flex items-center gap-1.5" role="group" aria-label="Filter by person">
@@ -54,10 +56,14 @@ export const PlannerPeopleFilter = observer(function PlannerPeopleFilter(props: 
               type="button"
               aria-pressed={on}
               aria-label={name(id)}
-              title={`${name(id)}: work items they lead or are assigned to`}
+              title={`${name(id)}${on ? " (picked)" : ""}: work items they lead or are assigned to`}
               onClick={() => toggle(id)}
-              className={`relative rounded-full transition-transform hover:z-10 hover:-translate-y-0.5 focus-visible:z-10 ${
-                on ? "ring-offset-surface-1 z-[5] ring-2 ring-accent-strong ring-offset-1" : "ring-surface-1 ring-2"
+              className={`relative rounded-full border-2 transition-all duration-150 hover:z-20 hover:-translate-y-0.5 hover:opacity-100 hover:grayscale-0 focus-visible:z-20 ${
+                on
+                  ? "z-10 -translate-y-0.5 border-accent-strong shadow-raised-200"
+                  : anyPicked
+                    ? "border-[var(--bg-surface-1)] opacity-40 grayscale"
+                    : "border-[var(--bg-surface-1)]"
               }`}
             >
               <Avatar
@@ -66,6 +72,11 @@ export const PlannerPeopleFilter = observer(function PlannerPeopleFilter(props: 
                 size={size}
                 showTooltip={false}
               />
+              {on && (
+                <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full border border-[var(--bg-surface-1)] bg-accent-primary text-on-color">
+                  <Check className="size-2.5" strokeWidth={3} />
+                </span>
+              )}
             </button>
           );
         })}
@@ -102,7 +113,7 @@ export const PlannerPeopleFilter = observer(function PlannerPeopleFilter(props: 
           onClick={() => onChange(new Set())}
           className="text-caption-sm-medium text-accent-primary hover:underline"
         >
-          Clear
+          Clear {selected.size}
         </button>
       )}
     </div>
