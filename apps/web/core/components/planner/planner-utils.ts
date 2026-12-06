@@ -281,16 +281,51 @@ type TBuildOptions = {
   orderOf?: (groupBy: TPlannerGroupKey, value: string) => number;
   /** the epic each work item belongs to, for grouping by parent (see epicRoots) */
   roots?: Map<string, string>;
-  /** order of the work items under the last grouping (lower first; ties keep their order) */
-  issueRank?: (issue: TPlannerIssue) => number;
+  /** order of the work items under the last grouping: keys compared in turn, lower first; ties keep their order */
+  issueRank?: (issue: TPlannerIssue) => number[];
 };
 
-/** A stable sort by rank: equal ranks keep the order they came in. */
-const sortByRank = <T>(items: T[], rank: (item: T) => number): T[] => {
+const compareKeys = (a: number[], b: number[]): number => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const difference = (a[i] ?? 0) - (b[i] ?? 0);
+    if (difference) return difference;
+  }
+  return 0;
+};
+
+/** A stable sort by rank keys: equal ranks keep the order they came in. */
+const sortByRank = <T>(items: T[], rank: (item: T) => number[]): T[] => {
   const ranked = items.map((item, index) => ({ item, index, rank: rank(item) }));
   // oxlint-disable-next-line unicorn/no-array-sort -- sorting a fresh copy
-  ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  ranked.sort((a, b) => compareKeys(a.rank, b.rank) || a.index - b.index);
   return ranked.map(({ item }) => item);
+};
+
+export const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
+
+/** How work items are ordered under the last grouping. */
+export type TPlannerSort = "mine" | "priority" | "due";
+
+export const SORTS: { key: TPlannerSort; label: string }[] = [
+  { key: "mine", label: "Mine first" },
+  { key: "priority", label: "Priority" },
+  { key: "due", label: "Due date" },
+];
+
+/** The sort keys of a work item: priority or due date first when sorting by them, then your own work first. */
+export const sortKeys = (
+  issue: Pick<TPlannerIssue, "assignee_ids" | "priority" | "target_date">,
+  sort: TPlannerSort,
+  meId: string | null | undefined,
+  peopleRank: ReadonlyMap<string, number>
+): number[] => {
+  const mine = assigneeRank(issue, meId, peopleRank);
+  if (sort === "priority") {
+    const index = PRIORITY_ORDER.indexOf(issue.priority ?? "none");
+    return [index < 0 ? PRIORITY_ORDER.length : index, mine];
+  }
+  if (sort === "due") return [toDay(issue.target_date) ?? Number.MAX_SAFE_INTEGER, mine];
+  return [mine];
 };
 
 /**

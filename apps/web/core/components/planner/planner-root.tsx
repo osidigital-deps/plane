@@ -37,6 +37,7 @@ import { COMPLETION_CANCELLED, completionPrompt, isCompleting } from "@/store/is
 import { PlannerMobile } from "./planner-mobile";
 import { PlannerPeopleFilter } from "./planner-people-filter";
 import type {
+  TPlannerSort,
   TAssigneeMode,
   TDragMode,
   TPlannerGroupKey,
@@ -59,7 +60,9 @@ import {
   fromDay,
   idsBetween,
   isWeekend,
-  assigneeRank,
+  PRIORITY_ORDER,
+  SORTS,
+  sortKeys,
   matchesPeople,
   meFirst,
   priorityTint,
@@ -96,7 +99,6 @@ const GROUP_OPTIONS: { key: TPlannerGroupKey; label: string }[] = [
   { key: "module", label: "Epic" },
 ];
 
-const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
 const STATE_GROUP_ORDER = ["backlog", "unstarted", "started", "completed", "cancelled"];
 
 const COLUMNS = [
@@ -123,6 +125,8 @@ type TPrefs = {
   hideDone: boolean;
   /** priority icons on every row, and urgent and high rows washed in their colour */
   showPriority?: boolean;
+  /** order of the work items under the last grouping */
+  sort?: TPlannerSort;
   widths?: Record<string, number>;
   /** how much of the sheet shows, set by the divider; unset shows every column */
   sheetWidth?: number;
@@ -407,10 +411,11 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     const sorted = meFirst(alphabetical, currentUser?.id);
     return new Map(sorted.map((id, index) => [id, index]));
   }, [issues, memberName, currentUser?.id]);
-  // under the last grouping (or flat), your own work items first, then by assignee in the same order
+  // under the last grouping (or flat): by priority or due date when picked, and your own work items first
+  const sort = prefs.sort ?? "mine";
   const issueRank = useCallback(
-    (issue: TPlannerIssue) => assigneeRank(issue, currentUser?.id, peopleRank),
-    [currentUser?.id, peopleRank]
+    (issue: TPlannerIssue) => sortKeys(issue, sort, currentUser?.id, peopleRank),
+    [sort, currentUser?.id, peopleRank]
   );
 
   // epics: every work item that has sub-items, keyed by id, and which epic each work item sits under
@@ -784,6 +789,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
           hideDone={prefs.hideDone}
           onHideDone={(hideDone) => updatePrefs({ hideDone })}
           showPriority={!!prefs.showPriority}
+          sort={sort}
+          onSort={(next) => updatePrefs({ sort: next })}
           onShowPriority={(showPriority) => updatePrefs({ showPriority })}
           renderGroupLabel={renderGroupLabel}
           onToggleGroup={toggleGroup}
@@ -888,6 +895,19 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
             {reviewerIds.map((id) => (
               <option key={id} value={id}>
                 {memberName(id)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Sort work items"
+            title="Order of the work items in each group"
+            className={selectClass}
+            value={sort}
+            onChange={(event) => updatePrefs({ sort: event.target.value as TPlannerSort })}
+          >
+            {SORTS.map((option) => (
+              <option key={option.key} value={option.key}>
+                Sort: {option.label}
               </option>
             ))}
           </select>

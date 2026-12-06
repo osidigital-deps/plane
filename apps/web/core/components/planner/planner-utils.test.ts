@@ -31,6 +31,7 @@ import {
   matchesPeople,
   meFirst,
   peopleOf,
+  sortKeys,
   priorityTint,
   REVIEWING_ME,
   reviewerIdsOf,
@@ -502,8 +503,41 @@ describe("me first", () => {
       states: {},
       collapsed: new Set(),
       today: 0,
-      issueRank: (item) => assigneeRank(item, "me", rank),
+      issueRank: (item) => [assigneeRank(item, "me", rank)],
     });
     expect(rows.map((row) => (row.kind === "issue" ? row.issue.id : ""))).toEqual(["3", "1", "4", "2"]);
+  });
+});
+
+describe("sort", () => {
+  const rank = new Map([
+    ["me", 0],
+    ["amy", 1],
+  ]);
+  const items = [
+    issue({ id: "low-mine", priority: "low", assignee_ids: ["me"], target_date: "2026-12-01" }),
+    issue({ id: "urgent-amy", priority: "urgent", assignee_ids: ["amy"], target_date: null }),
+    issue({ id: "none", priority: null, assignee_ids: [], target_date: "2026-11-20" }),
+    issue({ id: "urgent-mine", priority: "urgent", assignee_ids: ["me"], target_date: "2026-12-09" }),
+  ];
+  const order = (sort: "mine" | "priority" | "due") =>
+    buildRows(items, {
+      levels: [],
+      states: {},
+      collapsed: new Set(),
+      today: 0,
+      issueRank: (item) => sortKeys(item, sort, "me", rank),
+    }).map((row) => (row.kind === "issue" ? row.issue.id : ""));
+
+  it("by priority, urgent first and your own first within a priority", () => {
+    expect(order("priority")).toEqual(["urgent-mine", "urgent-amy", "low-mine", "none"]);
+  });
+
+  it("by due date, soonest first and undated last", () => {
+    expect(order("due")).toEqual(["none", "low-mine", "urgent-mine", "urgent-amy"]);
+  });
+
+  it("mine first by default", () => {
+    expect(order("mine")).toEqual(["low-mine", "urgent-mine", "urgent-amy", "none"]);
   });
 });

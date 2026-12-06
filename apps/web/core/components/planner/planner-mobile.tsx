@@ -20,6 +20,7 @@ import type {
   TPlannerGroupRow,
   TPlannerIssue,
   TPlannerRow,
+  TPlannerSort,
   TPlannerStateInfo,
 } from "./planner-utils";
 import { PlannerPeopleFilter } from "./planner-people-filter";
@@ -27,6 +28,7 @@ import {
   BAR_STYLE,
   PRESETS,
   REVIEWING_ME,
+  SORTS,
   bandColor,
   barStatus,
   dueNote,
@@ -93,6 +95,8 @@ type Props = {
   hideDone: boolean;
   onHideDone: (hide: boolean) => void;
   showPriority: boolean;
+  sort: TPlannerSort;
+  onSort: (sort: TPlannerSort) => void;
   onShowPriority: (show: boolean) => void;
   // rows
   renderGroupLabel: (row: TPlannerGroupRow) => ReactNode;
@@ -181,6 +185,18 @@ export const PlannerMobile = observer(function PlannerMobile(props: Props) {
             {props.reviewerIds.map((id) => (
               <option key={id} value={id}>
                 {props.memberName(id)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Sort work items"
+            className={chip}
+            value={props.sort}
+            onChange={(event) => props.onSort(event.target.value as TPlannerSort)}
+          >
+            {SORTS.map((option) => (
+              <option key={option.key} value={option.key}>
+                Sort: {option.label}
               </option>
             ))}
           </select>
