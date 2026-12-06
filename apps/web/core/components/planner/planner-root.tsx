@@ -33,6 +33,7 @@ import { nextActualEndDate } from "@/store/issue/actual-end-date";
 import { COMPLETION_CANCELLED, completionPrompt, isCompleting } from "@/store/issue/completion-prompt.store";
 // local
 import { PlannerMobile } from "./planner-mobile";
+import { PlannerPeopleFilter } from "./planner-people-filter";
 import type {
   TAssigneeMode,
   TDragMode,
@@ -56,7 +57,9 @@ import {
   fromDay,
   idsBetween,
   isWeekend,
+  matchesPeople,
   matchesReviewerFilter,
+  peopleOf,
   resolveColumnWidths,
   reviewerIdsOf,
   runInBatches,
@@ -181,6 +184,8 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [leadFilter, setLeadFilter] = useState<string | null>(null);
+  // the avatar filter: people picked; work items any of them leads or is assigned to
+  const [people, setPeople] = useState<Set<string>>(new Set());
   // REVIEWING_ME (the signed-in user), a person's id, or null for all reviewers
   const [reviewerFilter, setReviewerFilter] = useState<string | null>(null);
   const [drag, setDrag] = useState<TDrag | null>(null);
@@ -353,6 +358,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
     const needle = search.trim().toLowerCase();
     return (issues ?? []).filter((issue) => {
       if (leadFilter && issue.lead_id !== leadFilter) return false;
+      if (!matchesPeople(issue, people)) return false;
       if (!matchesReviewerFilter(issue, reviewerFilter, currentUser?.id)) return false;
       if (prefs.hideDone) {
         const group = issue.state_id ? states[issue.state_id]?.group : undefined;
@@ -362,7 +368,17 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
         return false;
       return true;
     });
-  }, [issues, leadFilter, reviewerFilter, currentUser?.id, prefs.hideDone, search, states, project?.identifier]);
+  }, [
+    issues,
+    leadFilter,
+    people,
+    reviewerFilter,
+    currentUser?.id,
+    prefs.hideDone,
+    search,
+    states,
+    project?.identifier,
+  ]);
 
   const memberName = useCallback(
     (id: string) => (id === NONE_VALUE ? "" : (getUserDetails(id)?.display_name ?? "")),
@@ -715,6 +731,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
   );
 
   const reviewerIds = useMemo(() => reviewerIdsOf(issues ?? []), [issues]);
+  const personIds = useMemo(() => peopleOf(issues ?? []), [issues]);
 
   const selectClass =
     "h-7 rounded-md border border-subtle bg-layer-1 px-2 text-caption-md-regular text-primary outline-none";
@@ -740,6 +757,9 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
         }}
         leadFilter={leadFilter}
         onLeadFilter={setLeadFilter}
+        personIds={personIds}
+        people={people}
+        onPeople={setPeople}
         leadIds={leadIds}
         reviewerFilter={reviewerFilter}
         onReviewerFilter={setReviewerFilter}
@@ -803,6 +823,7 @@ export const PlannerRoot = observer(function PlannerRoot(props: Props) {
           ))}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <PlannerPeopleFilter personIds={personIds} selected={people} onChange={setPeople} />
           <label className="flex h-7 items-center gap-1 rounded-md border border-subtle px-2">
             <Search className="size-3.5 text-tertiary" />
             <input

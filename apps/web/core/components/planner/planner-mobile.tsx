@@ -21,6 +21,7 @@ import type {
   TPlannerRow,
   TPlannerStateInfo,
 } from "./planner-utils";
+import { PlannerPeopleFilter } from "./planner-people-filter";
 import { BAR_STYLE, PRESETS, REVIEWING_ME, bandColor, barStatus, dueNote, fromDay, toDay } from "./planner-utils";
 
 const shortDate = (day: number) =>
@@ -71,6 +72,9 @@ type Props = {
   leadFilter: string | null;
   onLeadFilter: (id: string | null) => void;
   leadIds: string[];
+  personIds: string[];
+  people: ReadonlySet<string>;
+  onPeople: (people: Set<string>) => void;
   reviewerFilter: string | null;
   onReviewerFilter: (id: string | null) => void;
   reviewerIds: string[];
@@ -115,6 +119,13 @@ export const PlannerMobile = observer(function PlannerMobile(props: Props) {
             </button>
           )}
         </label>
+        <PlannerPeopleFilter
+          personIds={props.personIds}
+          selected={props.people}
+          onChange={props.onPeople}
+          max={7}
+          size={32}
+        />
         <div className="-mx-3 flex items-center gap-2 overflow-x-auto px-3 pb-0.5">
           <select
             aria-label="Group by"

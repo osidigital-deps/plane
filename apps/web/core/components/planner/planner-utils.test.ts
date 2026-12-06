@@ -27,6 +27,8 @@ import {
   toggleMany,
   groupValues,
   matchesReviewerFilter,
+  matchesPeople,
+  peopleOf,
   REVIEWING_ME,
   reviewerIdsOf,
   topGroupBands,
@@ -427,5 +429,27 @@ describe("dueNote", () => {
       day: null,
       late: false,
     });
+  });
+});
+
+describe("people filter (avatars)", () => {
+  const items = [
+    { lead_id: "sri", assignee_ids: ["hm"] },
+    { lead_id: "hm", assignee_ids: ["rr"] },
+    { lead_id: "sri", assignee_ids: ["sri", "hm"] },
+    { lead_id: null, assignee_ids: [] },
+  ];
+
+  it("lists leads and assignees once each, busiest first", () => {
+    expect(peopleOf(items)).toEqual(["hm", "sri", "rr"]);
+  });
+
+  it("keeps everything with nobody picked", () => {
+    expect(items.every((item) => matchesPeople(item, new Set()))).toBe(true);
+  });
+
+  it("keeps what any picked person leads or is assigned to", () => {
+    expect(items.map((item) => matchesPeople(item, new Set(["rr"])))).toEqual([false, true, false, false]);
+    expect(items.map((item) => matchesPeople(item, new Set(["rr", "sri"])))).toEqual([true, true, true, false]);
   });
 });

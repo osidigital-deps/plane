@@ -173,6 +173,26 @@ export const reviewerIdsOf = (issues: Pick<TPlannerIssue, "reviewer_id">[]): str
   ...new Set(issues.map((issue) => issue.reviewer_id).filter((id): id is string => !!id)),
 ];
 
+/** Everyone who leads or is assigned to one of the work items, the busiest first (for the avatar filter). */
+export const peopleOf = (issues: Pick<TPlannerIssue, "lead_id" | "assignee_ids">[]): string[] => {
+  const counts = new Map<string, number>();
+  for (const issue of issues) {
+    const people = new Set([...(issue.assignee_ids ?? []), ...(issue.lead_id ? [issue.lead_id] : [])]);
+    for (const id of people) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  // oxlint-disable-next-line unicorn/no-array-sort -- sorting a fresh copy
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id);
+};
+
+/** With people picked, a work item shows when any of them leads it or is assigned to it. */
+export const matchesPeople = (
+  issue: Pick<TPlannerIssue, "lead_id" | "assignee_ids">,
+  people: ReadonlySet<string>
+): boolean =>
+  people.size === 0 ||
+  (!!issue.lead_id && people.has(issue.lead_id)) ||
+  (issue.assignee_ids ?? []).some((id) => people.has(id));
+
 export const barStatus = (issue: TPlannerIssue, state: TPlannerStateInfo | undefined, today: number): TBarStatus => {
   if (state?.group === "completed") return "done";
   if (state?.group === "cancelled") return "cancelled";
