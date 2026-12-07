@@ -42,6 +42,7 @@ export const UtilisationRoot = observer(function UtilisationRoot({ workspaceSlug
   const [fy, setFy] = useState<number | undefined>(undefined);
   const [tab, setTab] = useState<TTab>("people");
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
   const today = useMemo(() => new Date(), []);
 
   const { data, error, isLoading, mutate } = useSWR(`UTILISATION_${workspaceSlug}_${fy ?? "current"}`, () =>
@@ -72,6 +73,7 @@ export const UtilisationRoot = observer(function UtilisationRoot({ workspaceSlug
       await mutate();
     } catch (err) {
       setToast({ type: TOAST_TYPE.ERROR, title: "Could not save the settings", message: errorMessage(err) });
+      setRevision((r) => r + 1);
     }
   };
 
@@ -133,6 +135,7 @@ export const UtilisationRoot = observer(function UtilisationRoot({ workspaceSlug
               <label className="flex flex-col gap-1 text-caption-md-regular text-secondary">
                 Working hours in a full year
                 <input
+                  key={`${data.settings.annual_hours}-${revision}`}
                   type="number"
                   min={1}
                   defaultValue={data.settings.annual_hours}

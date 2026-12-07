@@ -203,3 +203,13 @@ describe("formatting", () => {
     expect(fmtPct(1.234)).toBe("123%");
   });
 });
+
+describe("hours outside employment", () => {
+  it("are left out of the year", () => {
+    const p = person("2026-04-01", { end_date: "2027-01-31" });
+    const entries = [entry("acme", "2026-05-01", 40), entry("acme", "2027-02-01", 40, true)];
+    const year = personYear(p, MONTHS, entries, PROJECTS, SETTINGS, new Date("2026-10-15T12:00:00Z"));
+    expect(year.actualBillable).toBe(40);
+    expect(year.forecastBillable).toBe(0);
+  });
+});

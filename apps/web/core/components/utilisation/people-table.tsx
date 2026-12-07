@@ -63,6 +63,8 @@ export const PeopleTable = observer(function PeopleTable(props: Props) {
   } = useMember();
   const narrow = useNarrowScreen();
   const [open, setOpen] = useState<string | null>(null);
+  // bumped when a save fails, so inputs drop what was typed and show the stored value again
+  const [revision, setRevision] = useState(0);
 
   const name = (memberId: string) => getUserDetails(memberId)?.display_name ?? "Former member";
   const onPage = new Set(year.people.map((p) => p.member_id));
@@ -78,6 +80,7 @@ export const PeopleTable = observer(function PeopleTable(props: Props) {
       onChange();
     } catch (error) {
       setToast({ type: TOAST_TYPE.ERROR, title: failure, message: errorMessage(error) });
+      setRevision((r) => r + 1);
       onChange();
     }
   };
@@ -88,7 +91,21 @@ export const PeopleTable = observer(function PeopleTable(props: Props) {
       "Could not add the person"
     );
   const updatePerson = (person: TUPerson, patch: Partial<TUPerson>) =>
-    run(() => utilisationService.updatePerson(workspaceSlug, person.id, patch), "Could not save");
+    run(async () => {
+      try {
+        await utilisationService.updatePerson(workspaceSlug, person.id, patch);
+      } catch (error) {
+        // new dates that leave hours outside them: those hours would still count, so delete them on a yes
+        const outside = (error as { outside_entries?: number } | undefined)?.outside_entries;
+        if (!outside) throw error;
+        const span = outside === 1 ? "1 month" : `${outside} months`;
+        if (!window.confirm(`${span} of hours fall outside the new dates and will be deleted. Change the dates?`)) {
+          setRevision((r) => r + 1);
+          return;
+        }
+        await utilisationService.updatePerson(workspaceSlug, person.id, { ...patch, drop_outside: true });
+      }
+    }, "Could not save");
   const removePerson = (person: TUPerson) => {
     const count = year.entries.filter((e) => e.person_id === person.id).length;
     const message = `Take ${name(person.member_id)} off the page? Their hours in every year will be deleted${
@@ -142,11 +159,16 @@ export const PeopleTable = observer(function PeopleTable(props: Props) {
 
   const dateInput = (person: TUPerson, field: "start_date" | "end_date") => (
     <input
-      key={`${person.id}-${field}-${person[field] ?? ""}`}
+      key={`${person.id}-${field}-${person[field] ?? ""}-${revision}`}
       type="date"
       aria-label={field === "start_date" ? "Start date" : "End date"}
       defaultValue={person[field] ?? ""}
       onBlur={(event) => {
+        // a half-typed date reads as "": leave the stored date alone
+        if (event.target.validity.badInput) {
+          setRevision((r) => r + 1);
+          return;
+        }
         const value = event.target.value || null;
         if (value !== person[field] && (value || field === "end_date"))
           void updatePerson(person, { [field]: value } as Partial<TUPerson>);
@@ -158,7 +180,7 @@ export const PeopleTable = observer(function PeopleTable(props: Props) {
   const targetInput = (person: TUPerson) => (
     <span className="inline-flex items-center gap-0.5">
       <input
-        key={`${person.id}-target-${person.target_pct}`}
+        key={`${person.id}-target-${person.target_pct}-${revision}`}
         type="number"
         min={0}
         max={100}
@@ -187,7 +209,10 @@ export const PeopleTable = observer(function PeopleTable(props: Props) {
     return (
       <div className="flex flex-col gap-2">
         {rows.map(({ person, stats }) => (
-          <div key={person.id} className="rounded-md border border-subtle">
+          <div
+            key={person.id}
+            className={`rounded-md border border-subtle ${stats.available === 0 ? "opacity-60" : ""}`}
+          >
             <button
               type="button"
               onClick={() => setOpen(open === person.id ? null : person.id)}
@@ -255,7 +280,10 @@ export const PeopleTable = observer(function PeopleTable(props: Props) {
           <tbody>
             {rows.map(({ person, stats }) => (
               <Fragment key={person.id}>
-                <tr className="group border-t border-subtle hover:bg-layer-1/50">
+                <tr
+                  className={`group border-t border-subtle hover:bg-layer-1/50 ${stats.available === 0 ? "text-tertiary opacity-60" : ""}`}
+                  title={stats.available === 0 ? "Not employed in this financial year" : undefined}
+                >
                   <td className="px-3 py-1.5">
                     <button
                       type="button"

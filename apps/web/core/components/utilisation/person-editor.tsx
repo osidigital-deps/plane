@@ -62,8 +62,9 @@ export function PersonEditor(props: Props) {
     await onChange();
   };
 
+  // a flag just picked wins until the saved entry agrees with it
   const forecastOf = (key: string, month: string, entry?: TUEntry) =>
-    entry?.is_forecast ?? flags[key] ?? defaultForecast(month, today);
+    flags[key] ?? entry?.is_forecast ?? defaultForecast(month, today);
 
   const commit = (projectId: string, month: string) => {
     const key = `${projectId}|${month}`;
@@ -86,8 +87,11 @@ export function PersonEditor(props: Props) {
     const key = `${projectId}|${month}`;
     const entry = byCell.get(key);
     const next = !forecastOf(key, month, entry);
-    if (entry) void save(projectId, month, Number(entry.hours), next);
-    else setFlags((current) => ({ ...current, [key]: next }));
+    setFlags((current) => ({ ...current, [key]: next }));
+    const draft = drafts[key];
+    // hours just typed (still saving or not yet saved) take the new flag with them
+    const hours = draft !== undefined && draft.trim() !== "" ? Number(draft) : Number(entry?.hours ?? 0);
+    if (hours > 0 && Number.isFinite(hours)) void save(projectId, month, hours, next);
   };
 
   const cells = months.map((month) => ({

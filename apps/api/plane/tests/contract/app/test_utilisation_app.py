@@ -4,10 +4,12 @@
 
 """Contract tests for team utilisation (fork feature): admins track billability per person per month."""
 
+from datetime import date
+
 import pytest
 from rest_framework.test import APIClient
 
-from plane.db.models import User, UtilisationEntry, WorkspaceMember
+from plane.db.models import User, UtilisationEntry, UtilisationPerson, Workspace, WorkspaceMember
 
 
 def _u(slug):
@@ -150,3 +152,66 @@ class TestUtilisation:
             session_client.patch(f"{_u(workspace.slug)}/settings/", {"fy_start_month": 13}, format="json").status_code
             == 400
         )
+
+
+@pytest.mark.contract
+class TestUtilisationEdges:
+    @pytest.mark.django_db
+    def test_date_change_with_entries_outside(self, session_client, workspace, member):
+        person, acme, _ = _setup(session_client, workspace.slug, member, start="2026-04-01")
+        _entry(session_client, workspace.slug, person, acme, "2026-05-01", 40)
+        _entry(session_client, workspace.slug, person, acme, "2027-02-01", 40, is_forecast=True)
+        url = f"{_u(workspace.slug)}/people/{person['id']}/"
+        refused = session_client.patch(url, {"end_date": "2027-01-31"}, format="json")
+        assert refused.status_code == 400
+        assert refused.json()["outside_entries"] == 1
+        assert UtilisationEntry.objects.count() == 2
+        moved = session_client.patch(url, {"end_date": "2027-01-31", "drop_outside": True}, format="json")
+        assert moved.status_code == 200, moved.content
+        assert list(UtilisationEntry.objects.values_list("month", flat=True)) == [date(2026, 5, 1)]
+
+    @pytest.mark.django_db
+    def test_zero_clears_even_outside_employment(self, session_client, workspace, member):
+        person, acme, _ = _setup(session_client, workspace.slug, member, start="2026-04-01")
+        _entry(session_client, workspace.slug, person, acme, "2026-05-01", 40)
+        # an entry left outside by older data can always be cleared
+        UtilisationPerson.objects.filter(pk=person["id"]).update(start_date=date(2026, 6, 1))
+        assert _entry(session_client, workspace.slug, person, acme, "2026-05-01", 0).status_code == 200
+        assert not UtilisationEntry.objects.exists()
+
+    @pytest.mark.django_db
+    def test_delete_person_cascades(self, session_client, workspace, member):
+        person, acme, _ = _setup(session_client, workspace.slug, member)
+        _entry(session_client, workspace.slug, person, acme, "2026-10-01", 40)
+        assert session_client.delete(f"{_u(workspace.slug)}/people/{person['id']}/").status_code == 204
+        assert not UtilisationEntry.objects.exists()
+
+    @pytest.mark.django_db
+    def test_january_year_filter(self, session_client, workspace, member):
+        person, acme, _ = _setup(session_client, workspace.slug, member, start="2025-11-01")
+        for month in ("2025-12-01", "2026-01-01", "2026-12-01", "2027-01-01"):
+            _entry(session_client, workspace.slug, person, acme, month, 10)
+        session_client.patch(f"{_u(workspace.slug)}/settings/", {"fy_start_month": 1}, format="json")
+        body = session_client.get(f"{_u(workspace.slug)}/?fy=2026").json()
+        assert [e["month"] for e in body["entries"]] == ["2026-01-01", "2026-12-01"]
+
+    @pytest.mark.django_db
+    def test_other_workspace_admin_cannot_touch(self, session_client, workspace, member):
+        person, acme, _ = _setup(session_client, workspace.slug, member)
+        _entry(session_client, workspace.slug, person, acme, "2026-10-01", 40)
+        outsider = User.objects.create_user(email="admin2@example.com", username="admin2")
+        other = Workspace.objects.create(name="Other", slug="other-ws", owner=outsider)
+        WorkspaceMember.objects.create(workspace=other, member=outsider, role=20)
+        client = APIClient()
+        client.force_authenticate(user=outsider)
+        base = _u(other.slug)
+        assert client.patch(f"{base}/people/{person['id']}/", {"target_pct": 1}, format="json").status_code == 404
+        assert client.delete(f"{base}/projects/{acme['id']}/").status_code == 404
+        put = client.put(
+            f"{base}/entries/",
+            {"person_id": person["id"], "project_id": acme["id"], "month": "2026-10-01", "hours": 0},
+            format="json",
+        )
+        assert put.status_code == 400
+        assert UtilisationEntry.objects.count() == 1
+        assert UtilisationPerson.objects.get(pk=person["id"]).target_pct == 85

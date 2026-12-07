@@ -33,22 +33,31 @@ export function ProjectsDialog({ workspaceSlug, isOpen, projects, onClose, onCha
   const [name, setName] = useState("");
   const [kind, setKind] = useState<TUKind>("delivery");
   const [busy, setBusy] = useState(false);
+  // bumped when a save fails, so inputs drop what was typed and show the stored value again
+  const [revision, setRevision] = useState(0);
 
-  const run = async (action: () => Promise<unknown>, failure: string) => {
+  const run = async (action: () => Promise<unknown>, failure: string): Promise<boolean> => {
+    let ok = true;
     try {
       await action();
     } catch (error) {
+      ok = false;
       setToast({ type: TOAST_TYPE.ERROR, title: failure, message: errorMessage(error) });
+      setRevision((r) => r + 1);
     }
     await onChange();
+    return ok;
   };
 
   const add = async () => {
     if (!name.trim()) return;
     setBusy(true);
-    await run(() => utilisationService.createProject(workspaceSlug, { name: name.trim(), kind }), "Could not add");
+    const ok = await run(
+      () => utilisationService.createProject(workspaceSlug, { name: name.trim(), kind }),
+      "Could not add"
+    );
     setBusy(false);
-    setName("");
+    if (ok) setName("");
   };
 
   const update = (project: TUProject, patch: Partial<TUProject>) =>
@@ -120,7 +129,7 @@ export function ProjectsDialog({ workspaceSlug, isOpen, projects, onClose, onCha
                   <tr key={project.id} className="border-t border-subtle">
                     <td className="py-1 pr-2">
                       <input
-                        key={`${project.id}-${project.name}`}
+                        key={`${project.id}-${project.name}-${revision}`}
                         defaultValue={project.name}
                         aria-label="Project name"
                         onBlur={(event) => {

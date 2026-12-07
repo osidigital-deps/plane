@@ -134,13 +134,15 @@ export function personYear(
   today: Date
 ): TPersonYear {
   const current = monthOf(today);
-  const inYear = new Set(months);
+  // months the person was employed in; hours left in any other month don't count
+  const inYear = new Set<string>();
   let available = 0;
   let availableToDate = 0;
   let remainingMonths = 0;
   for (const month of months) {
     const hours = availableHours(person, month, settings.annual_hours);
     available += hours;
+    if (hours > 0) inYear.add(month);
     if (month < current) availableToDate += hours;
     else if (hours > 0) remainingMonths++;
   }

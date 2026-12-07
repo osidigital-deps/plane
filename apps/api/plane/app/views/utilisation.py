@@ -14,7 +14,8 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
-from django.db.models import Count
+from django.db import transaction
+from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -187,7 +188,23 @@ class UtilisationPersonEndpoint(BaseAPIView):
             self._apply(person, request.data)
         except _Invalid as error:
             return _bad(error)
-        person.save()
+        # hours in months the new dates no longer cover would still count: delete them, but only when asked
+        outside = UtilisationEntry.objects.filter(person=person).filter(
+            Q(month__lt=date(person.start_date.year, person.start_date.month, 1))
+            | (Q(month__gt=person.end_date) if person.end_date else Q(pk__in=[]))
+        )
+        count = outside.count()
+        if count and request.data.get("drop_outside") is not True:
+            return Response(
+                {
+                    "error": f"{count} month(s) of hours fall outside the new dates",
+                    "outside_entries": count,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        with transaction.atomic():
+            outside.delete(soft=False)
+            person.save()
         return Response(_person_json(person))
 
     @allow_permission([ROLE.ADMIN], level="WORKSPACE")
@@ -258,15 +275,16 @@ class UtilisationEntryEndpoint(BaseAPIView):
             month = _date(data.get("month"), "month")
             if month.day != 1:
                 raise _Invalid("month must be the 1st of the month")
-            # employed for at least part of the month
-            if _add_months(month, 1) <= person.start_date or (person.end_date and month > person.end_date):
-                raise _Invalid("the person was not employed in that month")
             try:
                 hours = Decimal(str(data.get("hours"))).quantize(Decimal("0.01"))
             except InvalidOperation:
                 raise _Invalid("hours must be a number")
-            if not 0 <= hours <= MAX_MONTH_HOURS:
+            if not hours.is_finite() or not 0 <= hours <= MAX_MONTH_HOURS:
                 raise _Invalid(f"hours must be between 0 and {MAX_MONTH_HOURS}")
+            # employed for at least part of the month (clearing hours is always allowed)
+            employed = _add_months(month, 1) > person.start_date and not (person.end_date and month > person.end_date)
+            if hours and not employed:
+                raise _Invalid("the person was not employed in that month")
         except _Invalid as error:
             return _bad(error)
 

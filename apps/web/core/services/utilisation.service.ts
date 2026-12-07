@@ -74,7 +74,7 @@ export class UtilisationService extends APIService {
   updatePerson(
     workspaceSlug: string,
     id: string,
-    data: Partial<Pick<TUPerson, "start_date" | "end_date" | "target_pct">>
+    data: Partial<Pick<TUPerson, "start_date" | "end_date" | "target_pct">> & { drop_outside?: boolean }
   ): Promise<TUPerson> {
     return unwrap(this.patch(this.url(workspaceSlug, `people/${id}/`), data));
   }
