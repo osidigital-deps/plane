@@ -31,9 +31,6 @@ type TShow = "pct" | "hours";
 const monthLabel = (month: string) =>
   new Date(`${month}T00:00:00Z`).toLocaleDateString(undefined, { month: "short", timeZone: "UTC" });
 
-/** Forecast-only cells get a 45° hatch over their shade. */
-const HATCH = "repeating-linear-gradient(45deg, rgba(127,127,127,0.35) 0 2px, transparent 2px 6px)";
-
 function Split({ byKind }: { byKind: TByKind }) {
   return (
     <>
@@ -56,7 +53,7 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
   const dark = !!resolvedTheme?.includes("dark");
   const mode = dark ? "dark" : "light";
   const { getUserDetails } = useMember();
-  const [show, setShow] = useState<TShow>("pct");
+  const [show, setShow] = useState<TShow>("hours");
   // one tooltip, fixed to the viewport so the scrolling grid can't clip it
   const [tip, setTip] = useState<{ x: number; y: number; below: boolean; content: ReactNode } | null>(null);
   const hover = (content: ReactNode) => ({
@@ -75,11 +72,13 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
 
   const cellBox = (cell: TMonthCell, key: string, extra?: ReactNode) => {
     const step = shadeStep(cell.pct, RAMP_STEPS);
-    const fill = step > 0 ? BILLABILITY_RAMP[mode][step] : undefined;
+    const fill = step >= 0 ? BILLABILITY_RAMP[mode][step] : undefined;
     return (
-      <td key={key} className="p-0.5">
+      <td key={key} className="p-0">
         <div
-          className="relative flex h-10 min-w-14 flex-col items-center justify-center rounded-sm border border-subtle text-caption-sm-medium tabular-nums"
+          className={`relative flex h-9 min-w-[4.25rem] items-center justify-center rounded-[3px] text-caption-md-semibold tabular-nums transition-[filter] ${
+            cell.outside ? "bg-layer-1/60" : "cursor-default hover:brightness-110"
+          }`}
           {...(cell.outside
             ? {}
             : hover(
@@ -97,17 +96,17 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
               ))}
           style={{
             backgroundColor: fill,
-            backgroundImage: cell.forecastOnly ? HATCH : undefined,
             color: rampInk(step, dark),
           }}
         >
-          {cell.outside ? (
-            <span className="text-tertiary">–</span>
-          ) : (
+          {!cell.outside && (
             <>
-              <span>{show === "pct" ? fmtPct(cell.pct) : `${fmtHours(cell.billable)}h`}</span>
+              <span>
+                {show === "pct" ? fmtPct(cell.pct) : fmtHours(cell.billable)}
+                {cell.forecastOnly && <span className="opacity-70">*</span>}
+              </span>
               {cell.belowTarget && (
-                <span className="absolute top-0 right-0.5 text-[9px] leading-none" aria-label="below target">
+                <span className="absolute top-0.5 right-1 text-[8px] leading-none opacity-60" aria-label="below target">
                   ▼
                 </span>
               )}
@@ -136,38 +135,44 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1" aria-label="Billability shades">
-          {RAMP_LABELS.map((label, step) => (
-            <span key={label} className="flex items-center gap-1">
+        <div className="flex items-center gap-2" aria-label="Billability shades">
+          <span>Billable</span>
+          <span className="flex overflow-hidden rounded-sm">
+            {RAMP_LABELS.map((label, step) => (
               <span
-                className="inline-block size-3 rounded-sm border border-subtle"
-                style={{ backgroundColor: step > 0 ? BILLABILITY_RAMP[mode][step] : undefined }}
+                key={label}
+                title={label}
+                className="inline-block h-3 w-6"
+                style={{ backgroundColor: BILLABILITY_RAMP[mode][step] }}
               />
-              <span className="mr-1.5">{label}</span>
-            </span>
-          ))}
+            ))}
+          </span>
+          <span className="tabular-nums">0% → 100%</span>
         </div>
-        <span className="flex items-center gap-1">
-          <span className="inline-block size-3 rounded-sm border border-subtle" style={{ backgroundImage: HATCH }} />
-          forecast
-        </span>
+        <span>* forecast</span>
         <span>▼ below target</span>
       </div>
 
-      <div className="overflow-x-auto rounded-md border border-subtle">
-        <table className="w-full text-caption-md-regular">
-          <thead className="text-tertiary">
+      <div className="overflow-x-auto rounded-lg border border-subtle bg-surface-1 p-3">
+        <table className="w-full border-separate text-caption-md-regular" style={{ borderSpacing: 3 }}>
+          <thead>
             <tr>
-              <th className="sticky left-0 z-20 bg-surface-1 px-3 py-2 text-left font-medium">Person</th>
+              <th className="sticky left-0 z-20 bg-surface-1" />
               {months.map((month) => (
                 <th
                   key={month}
-                  className={`px-0.5 py-2 text-center font-medium ${month === current ? "text-accent-primary" : ""}`}
+                  className={`pb-1.5 text-center text-caption-sm-semibold tracking-wide uppercase ${
+                    month === current ? "text-accent-primary" : "text-tertiary"
+                  }`}
+                  title={month >= current ? "Forecast month" : undefined}
                 >
                   {monthLabel(month)}
+                  {month >= current && "*"}
                 </th>
               ))}
-              <th className="px-2 py-2 text-center font-medium">Year</th>
+              <th className="pb-1.5 pl-3 text-center text-caption-sm-semibold tracking-wide text-tertiary uppercase">
+                Year
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -191,15 +196,18 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
               };
               const member = getUserDetails(person.member_id);
               return (
-                <tr key={person.id} className="border-t border-subtle">
-                  <td className="sticky left-0 z-10 bg-surface-1 px-3 py-1">
+                <tr key={person.id}>
+                  <td className="sticky left-0 z-10 bg-surface-1 pr-4">
                     <span className="flex items-center gap-2 whitespace-nowrap">
                       <Avatar name={member?.display_name} src={getFileURL(member?.avatar_url ?? "")} size="sm" />
-                      <span className="max-w-36 truncate">{name(person.member_id)}</span>
-                      <span className="text-tertiary">{person.target_pct}%</span>
+                      <span className="max-w-40 truncate text-body-sm-semibold">{name(person.member_id)}</span>
+                      <span className="text-caption-md-regular text-tertiary" title="Target billability">
+                        ({person.target_pct}%)
+                      </span>
                     </span>
                   </td>
                   {cells.map(({ month, cell }) => cellBox(cell, month))}
+                  <td className="w-3 p-0" />
                   {cellBox(
                     yearCell,
                     "year",

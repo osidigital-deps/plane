@@ -5,19 +5,28 @@
  */
 
 import type { TUKind } from "@/services/utilisation.service";
-import { EARLY_COLORS, lateTextIsLight } from "../workload/workload-utils";
+import { LEVEL_COLORS } from "../workload/workload-utils";
 
 /**
- * Billability shade: the workload page's validated single-hue green ramp (6 steps, step 0 = no fill), so
- * "more billable" reads darker in light mode and brighter in dark mode, as "done early" does there.
+ * Billability shade: the workload page's validated single-hue blue ramp, so "more billable" reads darker in
+ * light mode and brighter in dark mode. Step 0 (under a sixth billable, zeros included) is a pale tint of the
+ * same hue rather than no fill, so every month someone was employed reads as a filled cell.
  */
-export const BILLABILITY_RAMP = EARLY_COLORS;
+export const BILLABILITY_RAMP = {
+  light: ["#e4edf8", ...LEVEL_COLORS.light.slice(1)],
+  dark: ["#1d2838", ...LEVEL_COLORS.dark.slice(1)],
+} as const;
 export const RAMP_STEPS = 6;
 export const RAMP_LABELS = ["<17%", "17%", "33%", "50%", "67%", "83%+"];
 
-/** Text on a shaded cell: white on the strong steps, a dark green ink on the pale ones. */
-export const rampInk = (step: number, dark: boolean): string | undefined =>
-  step <= 0 ? undefined : lateTextIsLight(step, dark) ? "#ffffff" : "#08240f";
+/** Text on a shaded cell: white on the strong steps, a dark blue ink on the pale ones. */
+export const rampInk = (step: number, dark: boolean): string | undefined => {
+  if (step < 0) return undefined;
+  if (step === 0) return dark ? "#c9d9ee" : "#10213a";
+  // contrast checked per step: white on light steps 3-5 (4.1-10.6:1) and dark steps 1-2 (7.0, 4.9:1);
+  // dark ink everywhere else (5.6-13.7:1)
+  return (dark ? step <= 2 : step >= 3) ? "#ffffff" : "#10213a";
+};
 
 /**
  * Delivery / Presales / Internal: the first three slots of the dataviz categorical palette.
