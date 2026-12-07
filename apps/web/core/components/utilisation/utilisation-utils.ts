@@ -193,3 +193,9 @@ export function shadeStep(pct: number | null, steps: number): number {
   if (pct === null) return -1;
   return Math.min(steps - 1, Math.floor(Math.max(0, pct) * steps));
 }
+
+/** Hours to one decimal, without a trailing ".0". */
+export const fmtHours = (hours: number): string => String(Math.round(hours * 10) / 10);
+
+/** A fraction as a whole percentage, or "–" when there is none. */
+export const fmtPct = (pct: number | null): string => (pct === null ? "–" : `${Math.round(pct * 100)}%`);

@@ -107,6 +107,10 @@ export const coreRoutes: RouteConfigEntry[] = [
         layout("./(all)/[workspaceSlug]/(projects)/timesheets/layout.tsx", [
           route(":workspaceSlug/timesheets", "./(all)/[workspaceSlug]/(projects)/timesheets/page.tsx"),
         ]),
+        // fork: team utilisation
+        layout("./(all)/[workspaceSlug]/(projects)/utilisation/layout.tsx", [
+          route(":workspaceSlug/utilisation", "./(all)/[workspaceSlug]/(projects)/utilisation/page.tsx"),
+        ]),
         layout("./(all)/[workspaceSlug]/(projects)/stickies/layout.tsx", [
           route(":workspaceSlug/stickies", "./(all)/[workspaceSlug]/(projects)/stickies/page.tsx"),
         ]),

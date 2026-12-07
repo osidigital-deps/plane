@@ -104,3 +104,5 @@ export class UtilisationService extends APIService {
     return unwrap(this.put(this.url(workspaceSlug, "entries/"), entry));
   }
 }
+
+export const utilisationService = new UtilisationService();

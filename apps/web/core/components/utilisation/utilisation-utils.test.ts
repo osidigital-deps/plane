@@ -9,6 +9,8 @@ import type { TUEntry, TUPerson, TUProject, TUSettings } from "@/services/utilis
 import {
   availableHours,
   defaultForecast,
+  fmtHours,
+  fmtPct,
   fyLabel,
   fyMonths,
   fyOf,
@@ -185,5 +187,19 @@ describe("team and shading", () => {
     expect(shadeStep(0, 6)).toBe(0);
     expect(shadeStep(0.5, 6)).toBe(3);
     expect(shadeStep(null, 6)).toBe(-1);
+  });
+});
+
+describe("formatting", () => {
+  it("fmtHours rounds to one decimal and drops .0", () => {
+    expect(fmtHours(173.3333)).toBe("173.3");
+    expect(fmtHours(40)).toBe("40");
+    expect(fmtHours(0)).toBe("0");
+  });
+
+  it("fmtPct shows a dash for none", () => {
+    expect(fmtPct(null)).toBe("–");
+    expect(fmtPct(0.694)).toBe("69%");
+    expect(fmtPct(1.234)).toBe("123%");
   });
 });
