@@ -13,6 +13,7 @@ import { TOAST_TYPE, setToast } from "@plane/propel/toast";
 import type { TUProject, TUSettings } from "@/services/utilisation.service";
 import { utilisationService } from "@/services/utilisation.service";
 // local
+import { MonthView } from "./month-view";
 import { PeopleTable } from "./people-table";
 import { ProjectsDialog } from "./projects-dialog";
 import { fyLabel, fyMonths, fyOf } from "./utilisation-utils";
@@ -170,7 +171,9 @@ export const UtilisationRoot = observer(function UtilisationRoot({ workspaceSlug
           today={today}
           onChange={() => mutate()}
         />
-      ) : null}
+      ) : (
+        <MonthView year={data} months={months} projectsById={projectsById} today={today} />
+      )}
 
       <ProjectsDialog
         workspaceSlug={workspaceSlug}
