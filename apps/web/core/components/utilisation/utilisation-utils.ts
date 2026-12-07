@@ -16,6 +16,10 @@ export const KINDS: TUKind[] = ["delivery", "presales", "internal"];
 
 export type TByKind = Record<TUKind, number>;
 
+/** How a month's total hours compare with the monthly cap: "full" from 95% of it, "over" above it. */
+export type TLoad = "none" | "under" | "full" | "over";
+export const FULL_FROM = 0.95;
+
 export type TMonthCell = {
   available: number;
   billable: number;
@@ -27,6 +31,9 @@ export type TMonthCell = {
   forecastOnly: boolean;
   belowTarget: boolean;
   outside: boolean;
+  /** the month's cap (monthly_cap_hours, prorated like available hours) and where the total falls against it */
+  cap: number;
+  load: TLoad;
 };
 
 export type TPersonYear = {
@@ -113,6 +120,8 @@ export function monthCell(
   }
   const outside = available === 0;
   const pct = outside ? null : billable / available;
+  const cap = settings.monthly_cap_hours * (available / (settings.annual_hours / 12));
+  const load: TLoad = outside ? "none" : total > cap + 1e-9 ? "over" : total >= FULL_FROM * cap ? "full" : "under";
   return {
     available,
     billable,
@@ -122,6 +131,8 @@ export function monthCell(
     forecastOnly: count > 0 && forecasts === count,
     belowTarget: pct !== null && pct < person.target_pct / 100,
     outside,
+    cap,
+    load,
   };
 }
 

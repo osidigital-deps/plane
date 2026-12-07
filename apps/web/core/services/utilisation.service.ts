@@ -10,7 +10,7 @@ import { APIService } from "@/services/api.service";
 
 export type TUKind = "delivery" | "presales" | "internal";
 
-export type TUSettings = { annual_hours: number; fy_start_month: number };
+export type TUSettings = { annual_hours: number; fy_start_month: number; monthly_cap_hours: number };
 
 export type TUPerson = {
   id: string;

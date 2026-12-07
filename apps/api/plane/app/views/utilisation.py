@@ -76,6 +76,14 @@ def _fy_of(day, start_month):
     return day.year if day.month >= start_month else day.year - 1
 
 
+def _settings_json(setting):
+    return {
+        "annual_hours": setting.annual_hours,
+        "fy_start_month": setting.fy_start_month,
+        "monthly_cap_hours": setting.monthly_cap_hours,
+    }
+
+
 def _person_json(person):
     return {
         "id": str(person.id),
@@ -122,7 +130,7 @@ class UtilisationEndpoint(BaseAPIView):
         return Response(
             {
                 "fy": fy,
-                "settings": {"annual_hours": setting.annual_hours, "fy_start_month": setting.fy_start_month},
+                "settings": _settings_json(setting),
                 "people": [_person_json(p) for p in people],
                 "projects": [_project_json(p, p.n) for p in projects],
                 "entries": [
@@ -146,12 +154,16 @@ class UtilisationSettingsEndpoint(BaseAPIView):
         try:
             if "annual_hours" in request.data:
                 setting.annual_hours = _int(request.data["annual_hours"], "annual_hours", 1, 8784)
+            if "monthly_cap_hours" in request.data:
+                setting.monthly_cap_hours = _int(
+                    request.data["monthly_cap_hours"], "monthly_cap_hours", 1, MAX_MONTH_HOURS
+                )
             if "fy_start_month" in request.data:
                 setting.fy_start_month = _int(request.data["fy_start_month"], "fy_start_month", 1, 12)
         except _Invalid as error:
             return _bad(error)
         setting.save()
-        return Response({"annual_hours": setting.annual_hours, "fy_start_month": setting.fy_start_month})
+        return Response(_settings_json(setting))
 
 
 class UtilisationPersonEndpoint(BaseAPIView):

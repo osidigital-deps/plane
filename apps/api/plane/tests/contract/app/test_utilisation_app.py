@@ -70,7 +70,11 @@ class TestUtilisation:
         assert saved.status_code == 200, saved.content
 
         body = session_client.get(f"{_u(workspace.slug)}/?fy=2026").json()
-        assert body["fy"] == 2026 and body["settings"] == {"annual_hours": 2080, "fy_start_month": 4}
+        assert body["fy"] == 2026 and body["settings"] == {
+            "annual_hours": 2080,
+            "fy_start_month": 4,
+            "monthly_cap_hours": 168,
+        }
         assert [p["member_id"] for p in body["people"]] == [str(member.id)]
         assert {p["name"]: p["entry_count"] for p in body["projects"]} == {"Acme": 1, "Bid": 0}
         (entry,) = body["entries"]
@@ -143,11 +147,13 @@ class TestUtilisation:
     @pytest.mark.django_db
     def test_settings_patch(self, session_client, workspace):
         ok = session_client.patch(
-            f"{_u(workspace.slug)}/settings/", {"fy_start_month": 1, "annual_hours": 1920}, format="json"
+            f"{_u(workspace.slug)}/settings/",
+            {"fy_start_month": 1, "annual_hours": 1920, "monthly_cap_hours": 160},
+            format="json",
         )
         assert ok.status_code == 200, ok.content
         body = session_client.get(f"{_u(workspace.slug)}/?fy=2026").json()
-        assert body["settings"] == {"annual_hours": 1920, "fy_start_month": 1}
+        assert body["settings"] == {"annual_hours": 1920, "fy_start_month": 1, "monthly_cap_hours": 160}
         assert (
             session_client.patch(f"{_u(workspace.slug)}/settings/", {"fy_start_month": 13}, format="json").status_code
             == 400

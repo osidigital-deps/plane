@@ -41,4 +41,10 @@ export const KIND_COLORS: Record<TUKind, { light: string; dark: string }> = {
   internal: { light: "#00b894", dark: "#00a888" },
 };
 
+/** Outlines for a month's total against the cap: green when fully utilised, red-orange when over. */
+export const LOAD_RING = {
+  full: { light: "#12a150", dark: "#3ccf7a" },
+  over: { light: "#e5484d", dark: "#ff6b6b" },
+} as const;
+
 export const KIND_LABELS: Record<TUKind, string> = { delivery: "Delivery", presales: "Presales", internal: "Internal" };

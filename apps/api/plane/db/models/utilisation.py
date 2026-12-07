@@ -21,9 +21,13 @@ MAX_MONTH_HOURS = 744  # 31 days x 24 hours
 
 
 class UtilisationSetting(WorkspaceBaseModel):
-    """The workspace's working year: hours in a full year and the month the financial year starts."""
+    """The workspace's working year: hours in a full year, the month the financial year starts, and the most
+    hours a month counts as fully utilised (more is over-utilised)."""
 
     annual_hours = models.PositiveIntegerField(default=2080, validators=[MinValueValidator(1), MaxValueValidator(8784)])
+    monthly_cap_hours = models.PositiveSmallIntegerField(
+        default=168, validators=[MinValueValidator(1), MaxValueValidator(MAX_MONTH_HOURS)]
+    )
     fy_start_month = models.PositiveSmallIntegerField(
         default=4, validators=[MinValueValidator(1), MaxValueValidator(12)]
     )

@@ -20,7 +20,7 @@ import {
   teamByMonth,
 } from "./utilisation-utils";
 
-const SETTINGS: TUSettings = { annual_hours: 2080, fy_start_month: 4 };
+const SETTINGS: TUSettings = { annual_hours: 2080, fy_start_month: 4, monthly_cap_hours: 168 };
 const MONTHS = fyMonths(2026, 4);
 
 const person = (start: string, extra: Partial<TUPerson> = {}): TUPerson => ({
@@ -211,5 +211,42 @@ describe("hours outside employment", () => {
     const year = personYear(p, MONTHS, entries, PROJECTS, SETTINGS, new Date("2026-10-15T12:00:00Z"));
     expect(year.actualBillable).toBe(40);
     expect(year.forecastBillable).toBe(0);
+  });
+});
+
+describe("monthly load against the cap", () => {
+  const p = person("2026-04-01");
+  const load = (hours: number[]) =>
+    monthCell(
+      p,
+      "2026-04-01",
+      hours.map((h, i) => ({ ...entry(i ? "bid" : "acme", "2026-04-01", h) })),
+      PROJECTS,
+      SETTINGS
+    );
+
+  it("counts every hour, billable or not", () => {
+    expect(load([100, 60]).total).toBe(160);
+    expect(load([100, 60]).load).toBe("full");
+  });
+
+  it("bands: under, full from 95% of the cap, over above it", () => {
+    expect(load([159]).load).toBe("under");
+    expect(load([159.6]).load).toBe("full");
+    expect(load([168]).load).toBe("full");
+    expect(load([168.5]).load).toBe("over");
+    expect(load([0]).load).toBe("under");
+  });
+
+  it("prorates the cap in a joining month", () => {
+    const joiner = person("2026-10-13");
+    const cell = monthCell(joiner, "2026-10-01", [entry("acme", "2026-10-01", 120)], PROJECTS, SETTINGS);
+    const cap = 168 * (cell.available / (2080 / 12));
+    expect(cell.cap).toBeCloseTo(cap, 6);
+    expect(cell.load).toBe(120 > cap ? "over" : 120 >= 0.95 * cap ? "full" : "under");
+  });
+
+  it("is none outside employment", () => {
+    expect(monthCell(person("2026-10-13"), "2026-09-01", [], PROJECTS, SETTINGS).load).toBe("none");
   });
 });

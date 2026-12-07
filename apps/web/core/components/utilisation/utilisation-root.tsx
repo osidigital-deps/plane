@@ -147,6 +147,22 @@ export const UtilisationRoot = observer(function UtilisationRoot({ workspaceSlug
                 />
               </label>
               <label className="flex flex-col gap-1 text-caption-md-regular text-secondary">
+                Most hours in a month (fully utilised)
+                <input
+                  key={`${data.settings.monthly_cap_hours}-${revision}`}
+                  type="number"
+                  min={1}
+                  max={744}
+                  defaultValue={data.settings.monthly_cap_hours}
+                  onBlur={(event) => {
+                    const value = Number(event.target.value);
+                    if (value > 0 && value !== data.settings.monthly_cap_hours)
+                      void saveSettings({ monthly_cap_hours: value });
+                  }}
+                  className="rounded-sm border border-subtle bg-transparent px-2 py-1 text-primary"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-caption-md-regular text-secondary">
                 Financial year starts in
                 <select
                   value={data.settings.fy_start_month}

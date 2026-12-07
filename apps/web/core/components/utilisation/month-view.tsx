@@ -15,9 +15,17 @@ import { useMember } from "@/hooks/store/use-member";
 // services
 import type { TUProject, TUtilisationYear } from "@/services/utilisation.service";
 // local
-import { BILLABILITY_RAMP, KIND_COLORS, KIND_LABELS, RAMP_LABELS, RAMP_STEPS, rampInk } from "./utilisation-colors";
-import type { TByKind, TMonthCell } from "./utilisation-utils";
-import { KINDS, fmtHours, fmtPct, monthCell, personYear, shadeStep, teamByMonth } from "./utilisation-utils";
+import {
+  BILLABILITY_RAMP,
+  KIND_COLORS,
+  KIND_LABELS,
+  LOAD_RING,
+  RAMP_LABELS,
+  RAMP_STEPS,
+  rampInk,
+} from "./utilisation-colors";
+import type { TByKind, TMonthCell, TPersonYear } from "./utilisation-utils";
+import { FULL_FROM, KINDS, fmtHours, fmtPct, monthCell, personYear, shadeStep, teamByMonth } from "./utilisation-utils";
 
 type Props = {
   year: TUtilisationYear;
@@ -41,6 +49,31 @@ function Split({ byKind }: { byKind: TByKind }) {
         </div>
       ))}
     </>
+  );
+}
+
+/** Projected billability against the person's target, as a pill: green on target, red with the shortfall. */
+function TargetBadge({ stats, target }: { stats: TPersonYear; target: number }) {
+  if (stats.projectedPct === null) return <span className="block text-center text-tertiary">–</span>;
+  const met = stats.needed === 0;
+  return (
+    <div
+      className={`flex h-9 min-w-[7.5rem] flex-col items-center justify-center rounded-[3px] px-2 leading-tight ${
+        met ? "bg-success-subtle text-success-primary" : "bg-danger-subtle text-danger-primary"
+      }`}
+      title={
+        met
+          ? `Projected ${fmtPct(stats.projectedPct)} against a ${target}% target`
+          : `Projected ${fmtPct(stats.projectedPct)} against a ${target}% target: ${fmtHours(stats.needed)} more billable hours needed`
+      }
+    >
+      <span className="text-caption-md-semibold whitespace-nowrap tabular-nums">
+        {met ? "✓" : "✗"} {fmtPct(stats.projectedPct)} / {target}%
+      </span>
+      <span className="text-[10px] whitespace-nowrap opacity-80">
+        {met ? "on target" : `+${fmtHours(stats.needed)} h short`}
+      </span>
+    </div>
   );
 }
 
@@ -73,6 +106,7 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
   const cellBox = (cell: TMonthCell, key: string, extra?: ReactNode) => {
     const step = shadeStep(cell.pct, RAMP_STEPS);
     const fill = step >= 0 ? BILLABILITY_RAMP[mode][step] : undefined;
+    const ring = cell.load === "full" || cell.load === "over" ? LOAD_RING[cell.load][mode] : undefined;
     return (
       <td key={key} className="p-0">
         <div
@@ -91,12 +125,22 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
                       {fmtHours(cell.billable)} of {fmtHours(cell.available)} h · {fmtPct(cell.pct)}
                     </span>
                   </div>
+                  {cell.load !== "none" && (
+                    <div className="flex justify-between gap-3">
+                      <span>All hours</span>
+                      <span className="tabular-nums">
+                        {fmtHours(cell.total)} of {fmtHours(cell.cap)} h
+                        {cell.load === "over" ? " · over-utilised" : cell.load === "full" ? " · fully utilised" : ""}
+                      </span>
+                    </div>
+                  )}
                   {cell.forecastOnly && <span className="text-tertiary">Forecast</span>}
                 </>
               ))}
           style={{
             backgroundColor: fill,
             color: rampInk(step, dark),
+            boxShadow: ring ? `inset 0 0 0 2px ${ring}` : undefined,
           }}
         >
           {!cell.outside && (
@@ -105,9 +149,13 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
                 {show === "pct" ? fmtPct(cell.pct) : fmtHours(cell.billable)}
                 {cell.forecastOnly && <span className="opacity-70">*</span>}
               </span>
-              {cell.belowTarget && (
-                <span className="absolute top-0.5 right-1 text-[8px] leading-none opacity-60" aria-label="below target">
-                  ▼
+              {cell.load === "over" && (
+                <span
+                  className="absolute top-0.5 right-1 text-[9px] leading-none"
+                  style={{ color: ring }}
+                  aria-label="over-utilised"
+                >
+                  ▲
                 </span>
               )}
             </>
@@ -150,7 +198,20 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
           <span className="tabular-nums">0% → 100%</span>
         </div>
         <span>* forecast</span>
-        <span>▼ below target</span>
+        <span className="flex items-center gap-1">
+          <span
+            className="inline-block size-3 rounded-sm"
+            style={{ boxShadow: `inset 0 0 0 2px ${LOAD_RING.full[mode]}` }}
+          />
+          fully utilised ({Math.round(FULL_FROM * year.settings.monthly_cap_hours)}–{year.settings.monthly_cap_hours} h)
+        </span>
+        <span className="flex items-center gap-1">
+          <span
+            className="inline-block size-3 rounded-sm"
+            style={{ boxShadow: `inset 0 0 0 2px ${LOAD_RING.over[mode]}` }}
+          />
+          ▲ over-utilised (&gt;{year.settings.monthly_cap_hours} h)
+        </span>
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-subtle bg-surface-1 p-3">
@@ -170,8 +231,12 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
                   {month >= current && "*"}
                 </th>
               ))}
-              <th className="pb-1.5 pl-3 text-center text-caption-sm-semibold tracking-wide text-tertiary uppercase">
+              <th className="w-3" />
+              <th className="pb-1.5 text-center text-caption-sm-semibold tracking-wide text-tertiary uppercase">
                 Year
+              </th>
+              <th className="pb-1.5 pl-2 text-center text-caption-sm-semibold tracking-wide text-tertiary uppercase">
+                Target
               </th>
             </tr>
           </thead>
@@ -193,6 +258,8 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
                 forecastOnly: false,
                 belowTarget: stats.projectedPct !== null && stats.projectedPct < person.target_pct / 100,
                 outside: stats.available === 0,
+                cap: 0,
+                load: "none",
               };
               const member = getUserDetails(person.member_id);
               return (
@@ -213,6 +280,9 @@ export const MonthView = observer(function MonthView({ year, months, projectsByI
                     "year",
                     <div className="mb-1 font-medium">Projected for the year · target {person.target_pct}%</div>
                   )}
+                  <td className="pl-2">
+                    <TargetBadge stats={stats} target={person.target_pct} />
+                  </td>
                 </tr>
               );
             })}
