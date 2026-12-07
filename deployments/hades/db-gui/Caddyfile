@@ -1,0 +1,13 @@
+# RedisInsight has no login of its own: this is it. User `admin`, password in SSM
+# /hades/db-gui/redisinsight-password (install.sh puts its bcrypt hash in REDISINSIGHT_HASH).
+{
+	admin off
+	auto_https off
+}
+
+:8213 {
+	basic_auth {
+		admin {$REDISINSIGHT_HASH}
+	}
+	reverse_proxy redisinsight:5540
+}

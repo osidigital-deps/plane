@@ -1,0 +1,59 @@
+# Database GUIs on hades - tailnet only. Installed as /data/db-gui/docker-compose.yml (compose project
+# `db-gui`) by deployments/hades/db-gui/install.sh; see that script for the passwords and connections.
+#
+#   pgAdmin       http://100.121.200.121:8212  - Plane, stack (TimescaleDB), openbot and rakazo Postgres
+#   RedisInsight  http://100.121.200.121:8213  - Plane Valkey, stack Redis and haea-c2 Redis
+#
+# Both can change or delete data in every database here, so neither has a public hostname. pgAdmin has
+# its own login; RedisInsight has none, so it is only reachable through the basic-auth proxy below.
+# Kafka is not here: the stack's Kafka UI (kafka-ui.oneenginehq.com) shows both brokers.
+services:
+  pgadmin:
+    image: dpage/pgadmin4:9.19
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@oneenginehq.com
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?run install.sh}
+      PGADMIN_SERVER_JSON_FILE: /pgadmin4/servers.json
+      # servers.json is the source of truth: edit install.sh, not the UI, to add a database
+      PGADMIN_REPLACE_SERVERS_ON_STARTUP: "True"
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: "True"
+      PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED: "False"
+    volumes:
+      - ./pgadmin:/var/lib/pgadmin
+      - ./servers.json:/pgadmin4/servers.json:ro
+      - ./pgpass:/pgpass:ro
+    ports:
+      - "100.121.200.121:8212:80"
+    networks: [default, plane, stack, openbot, rakazo]
+    mem_limit: 512m
+
+  redisinsight:
+    image: redis/redisinsight:3.10.2
+    restart: unless-stopped
+    environment:
+      # encrypts the Redis passwords RedisInsight stores in ./redisinsight
+      RI_ENCRYPTION_KEY: ${RI_ENCRYPTION_KEY:?run install.sh}
+    volumes:
+      - ./redisinsight:/data
+    networks: [default, plane, stack, haea-c2]
+    mem_limit: 512m
+
+  redisinsight-auth:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    environment:
+      REDISINSIGHT_HASH: ${REDISINSIGHT_HASH:?run install.sh}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "100.121.200.121:8213:8213"
+    depends_on: [redisinsight]
+    mem_limit: 64m
+
+networks:
+  plane: { name: plane_default, external: true }
+  stack: { name: stack_default, external: true }
+  openbot: { name: openbot_data, external: true }
+  rakazo: { name: rakazo_data, external: true }
+  haea-c2: { name: haea-c2_default, external: true }
