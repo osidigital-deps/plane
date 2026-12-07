@@ -1,8 +1,12 @@
 # Database GUIs on hades - tailnet only. Installed as /data/db-gui/docker-compose.yml (compose project
 # `db-gui`) by deployments/hades/db-gui/install.sh; see that script for the passwords and connections.
 #
-#   pgAdmin       http://100.121.200.121:8212  - Plane, stack (TimescaleDB), openbot and rakazo Postgres
-#   RedisInsight  http://100.121.200.121:8213  - Plane Valkey, stack Redis and haea-c2 Redis
+#   pgAdmin       https://hades.tail6716ff.ts.net:8212  - Plane, stack (TimescaleDB), openbot and rakazo Postgres
+#   RedisInsight  https://hades.tail6716ff.ts.net:8213  - Plane Valkey, stack Redis and haea-c2 Redis
+#
+# The containers listen on localhost only; `tailscale serve` (set up by install.sh) puts HTTPS with a
+# Let's Encrypt certificate for hades' tailnet name in front of them, so they are reachable from the
+# tailnet and nowhere else.
 #
 # Both can change or delete data in every database here, so neither has a public hostname. pgAdmin has
 # its own login; RedisInsight has none, so it is only reachable through the basic-auth proxy below.
@@ -19,12 +23,14 @@ services:
       PGADMIN_REPLACE_SERVERS_ON_STARTUP: "True"
       PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: "True"
       PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED: "False"
+      # only ever served over HTTPS (tailscale serve)
+      PGADMIN_CONFIG_SESSION_COOKIE_SECURE: "True"
     volumes:
       - ./pgadmin:/var/lib/pgadmin
       - ./servers.json:/pgadmin4/servers.json:ro
       - ./pgpass:/pgpass:ro
     ports:
-      - "100.121.200.121:8212:80"
+      - "127.0.0.1:8212:80"
     networks: [default, plane, stack, openbot, rakazo]
     mem_limit: 512m
 
@@ -47,7 +53,7 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
-      - "100.121.200.121:8213:8213"
+      - "127.0.0.1:8213:8213"
     depends_on: [redisinsight]
     mem_limit: 64m
 

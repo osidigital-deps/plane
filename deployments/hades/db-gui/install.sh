@@ -153,11 +153,20 @@ else
   (cd "$STACK" && docker compose up -d --no-deps kafka-ui)
 fi
 
+step "6. HTTPS on the tailnet (tailscale serve)"
+# Tailscale terminates TLS with a certificate for this machine's tailnet name and forwards to localhost;
+# the config survives reboots. Needs HTTPS certificates turned on for the tailnet (admin console, DNS).
+TS_NAME=$(tailscale status --json | jq -r '.Self.DNSName | rtrimstr(".")')
+for port in 8212 8213; do
+  tailscale serve --bg --https="$port" "http://127.0.0.1:$port" >/dev/null
+done
+tailscale serve status
+
 step "done"
 docker compose -p db-gui -f "$DIR/docker-compose.yml" --env-file "$DIR/.env" ps --format '{{.Service}}\t{{.Status}}'
 cat <<EOF
 
-pgAdmin       http://100.121.200.121:8212   admin@oneenginehq.com / SSM /hades/db-gui/pgadmin-password
-RedisInsight  http://100.121.200.121:8213   admin / SSM /hades/db-gui/redisinsight-password
+pgAdmin       https://$TS_NAME:8212   admin@oneenginehq.com / SSM /hades/db-gui/pgadmin-password
+RedisInsight  https://$TS_NAME:8213   admin / SSM /hades/db-gui/redisinsight-password
 Kafka UI      https://kafka-ui.oneenginehq.com  (clusters: hades, haea-c2)
 EOF
