@@ -36,7 +36,7 @@ RI_PASSWORD=$(read_param /hades/db-gui/redisinsight-password)
 [[ -n $PGADMIN_PASSWORD && -n $RI_PASSWORD ]] || { echo "missing SSM parameters" >&2; exit 1; }
 
 # keep the encryption key across runs, or RedisInsight cannot read the passwords it already saved
-RI_ENCRYPTION_KEY=$(grep -s '^RI_ENCRYPTION_KEY=' "$DIR/.env" | cut -d= -f2- || true)
+RI_ENCRYPTION_KEY=$(grep -s '^RI_ENCRYPTION_KEY=' "$DIR/.env" | cut -d= -f2- | tr -d "'" || true)
 [[ -n $RI_ENCRYPTION_KEY ]] || RI_ENCRYPTION_KEY=$(openssl rand -hex 32)
 REDISINSIGHT_HASH=$(printf '%s' "$RI_PASSWORD" | docker run --rm -i caddy:2.11-alpine caddy hash-password)
 [[ $REDISINSIGHT_HASH == \$2* ]] || { echo "could not hash the RedisInsight password" >&2; exit 1; }
@@ -101,6 +101,12 @@ for _ in $(seq 60); do
     node -e 'fetch("http://127.0.0.1:5540/api/info").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))' && break
   sleep 2
 done
+# Accept the first-run agreements (the EULA, and encrypting saved passwords with RI_ENCRYPTION_KEY;
+# no analytics or notifications). Until then RedisInsight refuses to save a connection with a password.
+docker compose -p db-gui -f "$DIR/docker-compose.yml" --env-file "$DIR/.env" exec -T redisinsight node -e '
+fetch("http://127.0.0.1:5540/api/settings", { method: "PATCH", headers: { "content-type": "application/json" },
+  body: JSON.stringify({ agreements: { eula: true, encryption: true, analytics: false, notifications: false } }) })
+  .then(r => { if (!r.ok) { console.error("  agreements: FAILED " + r.status); process.exit(1); } })'
 # container name | label
 REDIS_TARGETS='plane-plane-redis-1|Plane (Valkey)
 stack-redis-1|Stack
