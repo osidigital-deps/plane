@@ -158,6 +158,13 @@ from .timesheet import (
     TimesheetWeekEndpoint,
 )
 from .workload import WorkloadEndpoint
+from .utilisation import (
+    UtilisationEndpoint,
+    UtilisationEntryEndpoint,
+    UtilisationPersonEndpoint,
+    UtilisationProjectEndpoint,
+    UtilisationSettingsEndpoint,
+)
 
 from .issue.custom_property import (
     CustomPropertyViewSet,

@@ -6,6 +6,11 @@ from django.urls import path
 
 
 from plane.app.views import (
+    UtilisationEndpoint,
+    UtilisationEntryEndpoint,
+    UtilisationPersonEndpoint,
+    UtilisationProjectEndpoint,
+    UtilisationSettingsEndpoint,
     UserWorkspaceInvitationsViewSet,
     WorkSpaceViewSet,
     WorkspaceJoinEndpoint,
@@ -293,5 +298,37 @@ urlpatterns = [
         "workspaces/<str:slug>/timesheets/summary/",
         TimesheetSummaryEndpoint.as_view(),
         name="workspace-timesheet-summary",
+    ),
+    # fork: team utilisation, workspace admins only
+    path("workspaces/<str:slug>/utilisation/", UtilisationEndpoint.as_view(), name="workspace-utilisation"),
+    path(
+        "workspaces/<str:slug>/utilisation/settings/",
+        UtilisationSettingsEndpoint.as_view(),
+        name="workspace-utilisation-settings",
+    ),
+    path(
+        "workspaces/<str:slug>/utilisation/people/",
+        UtilisationPersonEndpoint.as_view(),
+        name="workspace-utilisation-people",
+    ),
+    path(
+        "workspaces/<str:slug>/utilisation/people/<uuid:pk>/",
+        UtilisationPersonEndpoint.as_view(),
+        name="workspace-utilisation-person",
+    ),
+    path(
+        "workspaces/<str:slug>/utilisation/projects/",
+        UtilisationProjectEndpoint.as_view(),
+        name="workspace-utilisation-projects",
+    ),
+    path(
+        "workspaces/<str:slug>/utilisation/projects/<uuid:pk>/",
+        UtilisationProjectEndpoint.as_view(),
+        name="workspace-utilisation-project",
+    ),
+    path(
+        "workspaces/<str:slug>/utilisation/entries/",
+        UtilisationEntryEndpoint.as_view(),
+        name="workspace-utilisation-entries",
     ),
 ]

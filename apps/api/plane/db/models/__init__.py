@@ -90,6 +90,7 @@ from .timesheet import (
     TimesheetWeek,
     TimesheetWeekSummary,
 )
+from .utilisation import UtilisationEntry, UtilisationPerson, UtilisationProject, UtilisationSetting
 
 from .recent_visit import UserRecentVisit
 
