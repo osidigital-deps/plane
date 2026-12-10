@@ -7,6 +7,15 @@
 import type React from "react";
 import { useEffect, useCallback } from "react";
 
+/**
+ * Whether a click landed in a dialog opened over the peek view (log time, for one). Dialogs render outside
+ * the peek view's DOM, but closing it for such a click would take the dialog down with it.
+ */
+export const isClickInDialog = (target: Element, peekElement: Node) => {
+  const dialog = target.closest('[role="dialog"], [role="alertdialog"]');
+  return !!dialog && !dialog.contains(peekElement);
+};
+
 const usePeekOverviewOutsideClickDetector = (
   ref: React.RefObject<HTMLElement>,
   callback: () => void,
@@ -17,6 +26,7 @@ const usePeekOverviewOutsideClickDetector = (
     (event: MouseEvent) => {
       if (!(event.target instanceof HTMLElement)) return;
       if (ref.current && !ref.current.contains(event.target)) {
+        if (isClickInDialog(event.target, ref.current)) return;
         // check for the closest element with attribute name data-prevent-outside-click
         const preventOutsideClickElement = event.target.closest("[data-prevent-outside-click]");
         // if the closest element with attribute name data-prevent-outside-click is found
